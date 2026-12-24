@@ -1,9 +1,11 @@
-// Free translation sources, tried in order:
-//  1. Chrome's built-in on-device translator (no limit, no network) when the browser has it
-//  2. MyMemory (free online service, daily character limit)
-// Word meanings and base forms come from Wiktionary (free, CC BY-SA).
+// Sentence translation, tried in order:
+//  1. Chrome's built-in on-device translator, when the browser already has it
+//  2. Mozilla's models running in the page (engine.js), once the reader has downloaded them
+//  3. MyMemory (online, daily limit), only if the reader allowed it in Settings
+// Words come from the offline dictionary (dictionary.js); the Wiktionary lookup here covers other languages.
 // Every result is cached on the device, so tapping the same thing again costs nothing.
 import * as db from "./db.js";
+import * as engine from "./engine.js";
 
 export const LANG_NAMES = {
   de: "German", en: "English", tr: "Turkish", fr: "French", es: "Spanish", it: "Italian",
@@ -123,30 +125,33 @@ async function myMemoryTranslate(text, src, tgt, email) {
 }
 
 // ---------- public: translate ----------
-// settings.engine: "auto" | "device" | "online"
-export async function translate(text, src, tgt, settings) {
+/** Thrown when a one-time download would make on-device translation work. */
+export class NeedsDownload extends Error { constructor(mb) { super("Download needed"); this.mb = mb; } }
+
+export async function translate(text, src, tgt, settings, { online = settings.online, download = false } = {}) {
   text = text.trim();
   if (!text || src === tgt) return { text, engine: "none" };
-  const key = `t|${src}|${tgt}|${text}`;
+  const key = `t2|${src}|${tgt}|${text}`;
   const hit = await db.get("cache", key).catch(() => null);
   if (hit) return hit.v;
   let result = null, lastErr = null;
-  const tryDevice = settings.engine !== "online";
-  const tryOnline = settings.engine !== "device";
-  if (tryDevice && "Translator" in self) {
+  const mb = await engine.missingMB(src, tgt).catch(() => null);
+  if (mb === 0 || (mb && download)) {
     try {
-      const out = await onDeviceTranslate(text, src, tgt, !tryOnline);
-      if (out) result = { text: out, engine: "device" };
-    } catch (e) { lastErr = e; }
+      const out = await engine.translate(text, src, tgt);
+      result = { text: out.text, engine: "device", uncertain: out.uncertain };
+    } catch (e) { console.error(e); lastErr = new Error(navigator.onLine ? "On-device translation didn't start on this device." : "The translation files aren't on this device yet. Connect to the internet once to download them."); }
   }
-  if (!result && tryOnline) {
-    try {
-      result = { text: await myMemoryTranslate(text, src, tgt, settings.email), engine: "online" };
-    } catch (e) { lastErr = e; }
+  if (!result && "Translator" in self) {
+    const out = await onDeviceTranslate(text, src, tgt, false).catch(() => null);
+    if (out) result = { text: out, engine: "device" };
+  }
+  if (!result && online) {
+    try { result = { text: await myMemoryTranslate(text, src, tgt, settings.email), engine: "online" }; } catch (e) { lastErr = e; }
   }
   if (!result) {
-    if (!tryOnline) throw new Error("On-device translation isn't available in this browser for this language. Switch the engine to Automatic in Settings.");
-    throw lastErr || new Error("No translator is available right now.");
+    if (mb && !lastErr) throw new NeedsDownload(mb);
+    throw lastErr || new Error("There is no on-device translation for this language. You can allow online translation in Settings.");
   }
   db.put("cache", { k: key, v: result, t: Date.now() }).catch(() => {});
   return result;

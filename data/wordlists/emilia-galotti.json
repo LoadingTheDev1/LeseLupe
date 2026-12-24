@@ -1,0 +1,342 @@
+{
+ "book": "emilia-galotti",
+ "lang": "de",
+ "words": [
+  {
+   "w": "Bittschrift",
+   "pos": "noun, f",
+   "en": "petition, written request",
+   "tr": "dilekçe"
+  },
+  {
+   "w": "Kabinett",
+   "pos": "noun, n",
+   "en": "private study of a ruler",
+   "tr": "çalışma odası (hükümdarın)"
+  },
+  {
+   "w": "Kammerdiener",
+   "pos": "noun, m",
+   "en": "valet, personal servant",
+   "tr": "oda uşağı"
+  },
+  {
+   "w": "Kammerherr",
+   "pos": "noun, m",
+   "en": "chamberlain, court official",
+   "tr": "mabeyinci, saray görevlisi"
+  },
+  {
+   "w": "Läufer",
+   "pos": "noun, m",
+   "en": "here: messenger",
+   "tr": "burada: ulak, haberci"
+  },
+  {
+   "w": "Gräfin",
+   "pos": "noun, f",
+   "en": "countess",
+   "tr": "kontes"
+  },
+  {
+   "w": "Graf",
+   "pos": "noun, m",
+   "en": "count",
+   "tr": "kont"
+  },
+  {
+   "w": "Marchese",
+   "pos": "noun, m",
+   "en": "marquis (Italian title)",
+   "tr": "marki"
+  },
+  {
+   "w": "Gnade",
+   "pos": "noun, f",
+   "en": "grace, favour; mercy",
+   "tr": "lütuf; merhamet"
+  },
+  {
+   "w": "Gemälde",
+   "pos": "noun, n",
+   "en": "painting",
+   "tr": "tablo"
+  },
+  {
+   "w": "Maler",
+   "pos": "noun, m",
+   "en": "painter",
+   "tr": "ressam"
+  },
+  {
+   "w": "Tugend",
+   "pos": "noun, f",
+   "en": "virtue",
+   "tr": "erdem"
+  },
+  {
+   "w": "Unschuld",
+   "pos": "noun, f",
+   "en": "innocence",
+   "tr": "masumiyet"
+  },
+  {
+   "w": "Verführung",
+   "pos": "noun, f",
+   "en": "seduction",
+   "tr": "baştan çıkarma, ayartma"
+  },
+  {
+   "w": "Gewalt",
+   "pos": "noun, f",
+   "en": "violence, force; power",
+   "tr": "şiddet, zor; güç"
+  },
+  {
+   "w": "Laster",
+   "pos": "noun, n",
+   "en": "vice",
+   "tr": "ahlaksızlık, kötü alışkanlık"
+  },
+  {
+   "w": "Begierde",
+   "pos": "noun, f",
+   "en": "desire, craving",
+   "tr": "arzu, şehvet"
+  },
+  {
+   "w": "Eifersucht",
+   "pos": "noun, f",
+   "en": "jealousy",
+   "tr": "kıskançlık"
+  },
+  {
+   "w": "Ehre",
+   "pos": "noun, f",
+   "en": "honour",
+   "tr": "onur, namus"
+  },
+  {
+   "w": "Schande",
+   "pos": "noun, f",
+   "en": "disgrace, shame",
+   "tr": "utanç, rezalet"
+  },
+  {
+   "w": "Rache",
+   "pos": "noun, f",
+   "en": "revenge",
+   "tr": "intikam"
+  },
+  {
+   "w": "Vermählung",
+   "pos": "noun, f",
+   "en": "marriage, wedding",
+   "tr": "evlenme, nikâh"
+  },
+  {
+   "w": "Trauung",
+   "pos": "noun, f",
+   "en": "wedding ceremony",
+   "tr": "nikâh töreni"
+  },
+  {
+   "w": "Braut",
+   "pos": "noun, f",
+   "en": "bride",
+   "tr": "gelin"
+  },
+  {
+   "w": "Bräutigam",
+   "pos": "noun, m",
+   "en": "bridegroom",
+   "tr": "damat"
+  },
+  {
+   "w": "Gemahlin",
+   "pos": "noun, f",
+   "en": "wife (formal)",
+   "tr": "eş, zevce"
+  },
+  {
+   "w": "Lustschloß",
+   "pos": "noun, n",
+   "en": "country palace (today: Lustschloss)",
+   "tr": "yazlık saray"
+  },
+  {
+   "w": "Messe",
+   "pos": "noun, f",
+   "en": "mass (church service)",
+   "tr": "ayin"
+  },
+  {
+   "w": "Andacht",
+   "pos": "noun, f",
+   "en": "devotion, prayer",
+   "tr": "ibadet, huşu"
+  },
+  {
+   "w": "Räuber",
+   "pos": "noun, m",
+   "en": "robber",
+   "tr": "haydut, soyguncu"
+  },
+  {
+   "w": "Mörder",
+   "pos": "noun, m",
+   "en": "murderer",
+   "tr": "katil"
+  },
+  {
+   "w": "Überfall",
+   "pos": "noun, m",
+   "en": "attack, ambush",
+   "tr": "baskın, saldırı"
+  },
+  {
+   "w": "Anschlag",
+   "pos": "noun, m",
+   "en": "here: plan, plot",
+   "tr": "burada: plan, tertip"
+  },
+  {
+   "w": "Vorwand",
+   "pos": "noun, m",
+   "en": "pretext",
+   "tr": "bahane"
+  },
+  {
+   "w": "Verdacht",
+   "pos": "noun, m",
+   "en": "suspicion",
+   "tr": "şüphe"
+  },
+  {
+   "w": "Zufall",
+   "pos": "noun, m",
+   "en": "coincidence, chance",
+   "tr": "tesadüf"
+  },
+  {
+   "w": "Unglück",
+   "pos": "noun, n",
+   "en": "misfortune, accident",
+   "tr": "felaket, talihsizlik"
+  },
+  {
+   "w": "Dolch",
+   "pos": "noun, m",
+   "en": "dagger",
+   "tr": "hançer"
+  },
+  {
+   "w": "Haarnadel",
+   "pos": "noun, f",
+   "en": "hairpin",
+   "tr": "saç tokası, firkete"
+  },
+  {
+   "w": "Rose",
+   "pos": "noun, f",
+   "en": "rose",
+   "tr": "gül"
+  },
+  {
+   "w": "Richter",
+   "pos": "noun, m",
+   "en": "judge",
+   "tr": "yargıç"
+  },
+  {
+   "w": "Todesurteil",
+   "pos": "noun, n",
+   "en": "death sentence",
+   "tr": "ölüm fermanı, idam kararı"
+  },
+  {
+   "w": "Teufel",
+   "pos": "noun, m",
+   "en": "devil",
+   "tr": "şeytan"
+  },
+  {
+   "w": "Entsetzen",
+   "pos": "noun, n",
+   "en": "horror",
+   "tr": "dehşet"
+  },
+  {
+   "w": "Verzweiflung",
+   "pos": "noun, f",
+   "en": "despair",
+   "tr": "umutsuzluk, çaresizlik"
+  },
+  {
+   "w": "gnädig",
+   "pos": "adjective",
+   "en": "gracious, merciful",
+   "tr": "lütufkâr, merhametli"
+  },
+  {
+   "w": "fromm",
+   "pos": "adjective",
+   "en": "pious",
+   "tr": "dindar"
+  },
+  {
+   "w": "wütend",
+   "pos": "adjective",
+   "en": "furious",
+   "tr": "öfkeli"
+  },
+  {
+   "w": "eifersüchtig",
+   "pos": "adjective",
+   "en": "jealous",
+   "tr": "kıskanç"
+  },
+  {
+   "w": "unterschreiben",
+   "pos": "verb",
+   "en": "to sign",
+   "tr": "imzalamak"
+  },
+  {
+   "w": "beneiden",
+   "pos": "verb",
+   "en": "to envy",
+   "tr": "kıskanmak, imrenmek"
+  },
+  {
+   "w": "schmeicheln",
+   "pos": "verb",
+   "en": "to flatter",
+   "tr": "pohpohlamak"
+  },
+  {
+   "w": "verführen",
+   "pos": "verb",
+   "en": "to seduce",
+   "tr": "baştan çıkarmak"
+  },
+  {
+   "w": "verachten",
+   "pos": "verb",
+   "en": "to despise",
+   "tr": "hor görmek"
+  },
+  {
+   "w": "retten",
+   "pos": "verb",
+   "en": "to save, to rescue",
+   "tr": "kurtarmak"
+  },
+  {
+   "w": "sich verstellen",
+   "pos": "verb",
+   "en": "to pretend, to disguise oneself",
+   "tr": "rol yapmak, kendini başka göstermek"
+  }
+ ]
+}

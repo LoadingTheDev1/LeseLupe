@@ -1,0 +1,336 @@
+{
+ "book": "richter-und-sein-henker",
+ "lang": "de",
+ "words": [
+  {
+   "w": "Kommissär",
+   "pos": "noun, m",
+   "en": "police inspector (Swiss for Kommissar)",
+   "tr": "komiser"
+  },
+  {
+   "w": "Richter",
+   "pos": "noun, m",
+   "en": "judge",
+   "tr": "yargıç"
+  },
+  {
+   "w": "Henker",
+   "pos": "noun, m",
+   "en": "executioner, hangman",
+   "tr": "cellat"
+  },
+  {
+   "w": "Mord",
+   "pos": "noun, m",
+   "en": "murder",
+   "tr": "cinayet"
+  },
+  {
+   "w": "Mörder",
+   "pos": "noun, m",
+   "en": "murderer",
+   "tr": "katil"
+  },
+  {
+   "w": "Mordfall",
+   "pos": "noun, m",
+   "en": "murder case",
+   "tr": "cinayet vakası"
+  },
+  {
+   "w": "Leiche",
+   "pos": "noun, f",
+   "en": "corpse",
+   "tr": "ceset"
+  },
+  {
+   "w": "Opfer",
+   "pos": "noun, n",
+   "en": "victim",
+   "tr": "kurban"
+  },
+  {
+   "w": "Täter",
+   "pos": "noun, m",
+   "en": "culprit, offender",
+   "tr": "fail"
+  },
+  {
+   "w": "Verbrechen",
+   "pos": "noun, n",
+   "en": "crime",
+   "tr": "suç"
+  },
+  {
+   "w": "Verbrecher",
+   "pos": "noun, m",
+   "en": "criminal",
+   "tr": "suçlu"
+  },
+  {
+   "w": "Verdacht",
+   "pos": "noun, m",
+   "en": "suspicion",
+   "tr": "şüphe"
+  },
+  {
+   "w": "Beweis",
+   "pos": "noun, m",
+   "en": "proof, evidence",
+   "tr": "kanıt"
+  },
+  {
+   "w": "Spur",
+   "pos": "noun, f",
+   "en": "trace, lead",
+   "tr": "iz, ipucu"
+  },
+  {
+   "w": "Kugel",
+   "pos": "noun, f",
+   "en": "bullet",
+   "tr": "kurşun"
+  },
+  {
+   "w": "Schuss",
+   "pos": "noun, m",
+   "en": "shot",
+   "tr": "atış, el (silah)"
+  },
+  {
+   "w": "Schläfe",
+   "pos": "noun, f",
+   "en": "temple (side of the head)",
+   "tr": "şakak"
+  },
+  {
+   "w": "Waffe",
+   "pos": "noun, f",
+   "en": "weapon",
+   "tr": "silah"
+  },
+  {
+   "w": "Untersuchung",
+   "pos": "noun, f",
+   "en": "investigation",
+   "tr": "soruşturma"
+  },
+  {
+   "w": "Ermittlung",
+   "pos": "noun, f",
+   "en": "inquiry, investigation",
+   "tr": "soruşturma"
+  },
+  {
+   "w": "Vorgesetzter",
+   "pos": "noun, m",
+   "en": "superior, boss",
+   "tr": "amir, üst"
+  },
+  {
+   "w": "Untersuchungsrichter",
+   "pos": "noun, m",
+   "en": "examining magistrate",
+   "tr": "sorgu yargıcı"
+  },
+  {
+   "w": "Polizist",
+   "pos": "noun, m",
+   "en": "police officer",
+   "tr": "polis"
+  },
+  {
+   "w": "Nationalrat",
+   "pos": "noun, m",
+   "en": "member of the Swiss parliament",
+   "tr": "milletvekili (İsviçre)"
+  },
+  {
+   "w": "Anwalt",
+   "pos": "noun, m",
+   "en": "lawyer",
+   "tr": "avukat"
+  },
+  {
+   "w": "Gerechtigkeit",
+   "pos": "noun, f",
+   "en": "justice",
+   "tr": "adalet"
+  },
+  {
+   "w": "Schuld",
+   "pos": "noun, f",
+   "en": "guilt; debt",
+   "tr": "suç; borç"
+  },
+  {
+   "w": "Wette",
+   "pos": "noun, f",
+   "en": "bet",
+   "tr": "bahis, iddia"
+  },
+  {
+   "w": "Zufall",
+   "pos": "noun, m",
+   "en": "coincidence, chance",
+   "tr": "tesadüf"
+  },
+  {
+   "w": "Gegner",
+   "pos": "noun, m",
+   "en": "opponent",
+   "tr": "rakip, hasım"
+  },
+  {
+   "w": "Ehrgeiz",
+   "pos": "noun, m",
+   "en": "ambition",
+   "tr": "hırs"
+  },
+  {
+   "w": "Neid",
+   "pos": "noun, m",
+   "en": "envy",
+   "tr": "haset"
+  },
+  {
+   "w": "Rache",
+   "pos": "noun, f",
+   "en": "revenge",
+   "tr": "intikam"
+  },
+  {
+   "w": "Magen",
+   "pos": "noun, m",
+   "en": "stomach",
+   "tr": "mide"
+  },
+  {
+   "w": "Magenschmerzen",
+   "pos": "noun, plural",
+   "en": "stomach pain",
+   "tr": "mide ağrısı"
+  },
+  {
+   "w": "Begräbnis",
+   "pos": "noun, n",
+   "en": "funeral",
+   "tr": "cenaze töreni"
+  },
+  {
+   "w": "Friedhof",
+   "pos": "noun, m",
+   "en": "cemetery",
+   "tr": "mezarlık"
+  },
+  {
+   "w": "Schlucht",
+   "pos": "noun, f",
+   "en": "gorge, ravine",
+   "tr": "dar vadi, boğaz"
+  },
+  {
+   "w": "Nebel",
+   "pos": "noun, m",
+   "en": "fog",
+   "tr": "sis"
+  },
+  {
+   "w": "Landstrasse",
+   "pos": "noun, f",
+   "en": "country road (Swiss spelling)",
+   "tr": "şehirler arası yol"
+  },
+  {
+   "w": "Mappe",
+   "pos": "noun, f",
+   "en": "folder, briefcase",
+   "tr": "dosya, evrak çantası"
+  },
+  {
+   "w": "Schriftsteller",
+   "pos": "noun, m",
+   "en": "writer",
+   "tr": "yazar"
+  },
+  {
+   "w": "Schachspieler",
+   "pos": "noun, m",
+   "en": "chess player",
+   "tr": "satranç oyuncusu"
+  },
+  {
+   "w": "ermorden",
+   "pos": "verb",
+   "en": "to murder",
+   "tr": "öldürmek (cinayet işlemek)"
+  },
+  {
+   "w": "erschießen",
+   "pos": "verb",
+   "en": "to shoot dead",
+   "tr": "vurup öldürmek"
+  },
+  {
+   "w": "verdächtigen",
+   "pos": "verb",
+   "en": "to suspect",
+   "tr": "şüphelenmek"
+  },
+  {
+   "w": "beobachten",
+   "pos": "verb",
+   "en": "to observe, to watch",
+   "tr": "gözlemlemek"
+  },
+  {
+   "w": "überführen",
+   "pos": "verb",
+   "en": "to convict, to prove guilty",
+   "tr": "suçunu kanıtlamak"
+  },
+  {
+   "w": "hinrichten",
+   "pos": "verb",
+   "en": "to execute",
+   "tr": "idam etmek"
+  },
+  {
+   "w": "verfolgen",
+   "pos": "verb",
+   "en": "to pursue, to follow",
+   "tr": "takip etmek"
+  },
+  {
+   "w": "schweigen",
+   "pos": "verb",
+   "en": "to be silent",
+   "tr": "susmak"
+  },
+  {
+   "w": "todkrank",
+   "pos": "adjective",
+   "en": "terminally ill",
+   "tr": "ölümcül hasta"
+  },
+  {
+   "w": "rätselhaft",
+   "pos": "adjective",
+   "en": "mysterious",
+   "tr": "esrarengiz"
+  },
+  {
+   "w": "gleichgültig",
+   "pos": "adjective",
+   "en": "indifferent",
+   "tr": "kayıtsız, umursamaz"
+  },
+  {
+   "w": "unerbittlich",
+   "pos": "adjective",
+   "en": "merciless, relentless",
+   "tr": "acımasız, amansız"
+  }
+ ]
+}

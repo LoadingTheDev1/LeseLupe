@@ -1,0 +1,96 @@
+// On-device sentence translation (Mozilla models + Bergamot WASM). Nothing leaves the device.
+const base = new URL('../', import.meta.url);
+const FILES = { model: 'model.bin.gz', shortlist: 'lex.bin.gz', vocab: 'vocab.spm.gz' };
+const CACHE = 'leselupe-models-v1';
+let worker, ready, seq = 0;
+const waiting = new Map(), loaded = new Map();
+
+function call(name, ...args) {
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    waiting.set(id, { resolve, reject });
+    worker.postMessage({ id, name, args });
+  });
+}
+function reset(error) {
+  worker?.terminate(); worker = ready = undefined; loaded.clear();
+  for (const w of waiting.values()) w.reject(error);
+  waiting.clear();
+}
+function start() {
+  return ready ??= (async () => {
+    worker = new Worker(new URL('vendor/bergamot/translator-worker.js', base));
+    worker.onmessage = ({ data }) => {
+      const w = waiting.get(data.id); if (!w) return;
+      waiting.delete(data.id);
+      data.error ? w.reject(new Error(data.error.message)) : w.resolve(data.result);
+    };
+    worker.onerror = e => reset(new Error(e.message || 'Translation engine stopped'));
+    await call('initialize', { cacheSize: 0 });
+  })().catch(e => { reset(e); throw e; });
+}
+async function getFile(url) {
+  // caches is missing on plain http (local testing), so it is optional.
+  const cache = self.caches ? await caches.open(CACHE) : null;
+  let res = await cache?.match(url);
+  if (!res) {
+    res = await fetch(url);
+    if (!res.ok) throw new Error(`Download failed (${res.status})`);
+    if (cache) await cache.put(url, res.clone()).catch(() => {});
+  }
+  return new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+// Keep the engine itself too, so translation works offline even if the service worker wasn't running yet.
+async function keepEngine() {
+  if (!self.caches) return;
+  const cache = await caches.open('leselupe-engine-1');
+  for (const f of ['translator-worker.js', 'bergamot-translator-worker.js', 'bergamot-translator-worker.wasm']) {
+    const url = new URL(`vendor/bergamot/${f}`, base).href;
+    if (!await cache.match(url)) await cache.add(url);
+  }
+}
+function load(pair) {
+  if (!loaded.has(pair)) loaded.set(pair, (async () => {
+    const [from, to] = pair.split('-');
+    const [model, shortlist, vocab] = await Promise.all(urls(pair).map(getFile));
+    await call('loadTranslationModel', { from, to }, { model, shortlist, vocabs: [vocab] });
+  })().catch(e => { loaded.delete(pair); throw e; }));
+  return loaded.get(pair);
+}
+/** Models needed for a direction; German to Turkish goes through English. */
+export function route(from, to) {
+  if (from === to) return [];
+  return { 'de-en': ['de-en'], 'en-tr': ['en-tr'], 'tr-en': ['tr-en'], 'de-tr': ['de-en', 'en-tr'] }[`${from}-${to}`] ?? null;
+}
+const MB = { 'de-en': 25, 'en-tr': 15, 'tr-en': 15 };
+const urls = pair => Object.values(FILES).map(f => new URL(`models/${pair}/${f}`, base).href);
+async function isStored(pair) {
+  if (loaded.has(pair)) return true;
+  if (!self.caches) return false;
+  const cache = await caches.open(CACHE);
+  return (await Promise.all(urls(pair).map(u => cache.match(u)))).every(Boolean);
+}
+/** Megabytes still to download for this direction: 0 when ready, null when there is no model. */
+export async function missingMB(from, to) {
+  const r = route(from, to);
+  if (!r) return null;
+  let n = 0;
+  for (const p of r) if (!await isStored(p)) n += MB[p];
+  return n;
+}
+export async function prepare(from, to) {
+  const r = route(from, to);
+  if (!r) throw new Error(`No model for ${from} to ${to}`);
+  if (!r.length) return;
+  await start();
+  for (const pair of r) await load(pair);
+  keepEngine().catch(() => {});
+}
+export async function translate(text, from, to) {
+  if (from === to) return { text, uncertain: false };
+  await prepare(from, to);
+  const r = route(from, to);
+  const models = r.map(p => { const [from, to] = p.split('-'); return { from, to }; });
+  const [out] = await call('translate', { models, texts: [{ text, html: false, qualityScores: false }] });
+  return { text: out.target.text, uncertain: r.length > 1 };
+}

@@ -1,0 +1,330 @@
+{
+ "book": "kindred",
+ "lang": "en",
+ "words": [
+  {
+   "w": "kindred",
+   "pos": "noun",
+   "en": "family, relatives by blood",
+   "tr": "akraba, soy"
+  },
+  {
+   "w": "ancestor",
+   "pos": "noun",
+   "en": "a family member from long ago",
+   "tr": "ata, soydan gelen büyük"
+  },
+  {
+   "w": "descendant",
+   "pos": "noun",
+   "en": "someone who comes from an ancestor",
+   "tr": "torun, soyundan gelen"
+  },
+  {
+   "w": "plantation",
+   "pos": "noun",
+   "en": "a large farm worked by enslaved people",
+   "tr": "plantasyon, büyük çiftlik"
+  },
+  {
+   "w": "slavery",
+   "pos": "noun",
+   "en": "the system of owning people",
+   "tr": "kölelik"
+  },
+  {
+   "w": "slave",
+   "pos": "noun",
+   "en": "a person owned by another person",
+   "tr": "köle"
+  },
+  {
+   "w": "slaveholder",
+   "pos": "noun",
+   "en": "a person who owns slaves",
+   "tr": "köle sahibi"
+  },
+  {
+   "w": "overseer",
+   "pos": "noun",
+   "en": "the man who controls the workers in the fields",
+   "tr": "kâhya, gözcü"
+  },
+  {
+   "w": "master",
+   "pos": "noun",
+   "en": "here: owner of slaves",
+   "tr": "burada: efendi, sahip"
+  },
+  {
+   "w": "mistress",
+   "pos": "noun",
+   "en": "here: the female head of the house",
+   "tr": "burada: evin hanımı"
+  },
+  {
+   "w": "quarters",
+   "pos": "noun, plural",
+   "en": "the place where the slaves lived",
+   "tr": "kölelerin kaldığı yer, barakalar"
+  },
+  {
+   "w": "cookhouse",
+   "pos": "noun",
+   "en": "a separate kitchen building",
+   "tr": "mutfak binası"
+  },
+  {
+   "w": "field hand",
+   "pos": "noun",
+   "en": "a slave who works in the fields",
+   "tr": "tarla kölesi, tarla işçisi"
+  },
+  {
+   "w": "patroller",
+   "pos": "noun",
+   "en": "a man who hunts slaves without a pass",
+   "tr": "devriye"
+  },
+  {
+   "w": "pass",
+   "pos": "noun",
+   "en": "here: written permission to travel",
+   "tr": "burada: izin kâğıdı"
+  },
+  {
+   "w": "runaway",
+   "pos": "noun",
+   "en": "a slave who has escaped",
+   "tr": "kaçak köle"
+  },
+  {
+   "w": "abolitionist",
+   "pos": "noun",
+   "en": "a person fighting to end slavery",
+   "tr": "kölelik karşıtı"
+  },
+  {
+   "w": "whip",
+   "pos": "noun, verb",
+   "en": "a long strip of leather for beating; to beat with it",
+   "tr": "kırbaç; kırbaçlamak"
+  },
+  {
+   "w": "lash",
+   "pos": "noun",
+   "en": "a hit with a whip",
+   "tr": "kırbaç darbesi"
+  },
+  {
+   "w": "wound",
+   "pos": "noun",
+   "en": "an injury to the body",
+   "tr": "yara"
+  },
+  {
+   "w": "scar",
+   "pos": "noun",
+   "en": "the mark left by an old wound",
+   "tr": "yara izi"
+  },
+  {
+   "w": "bruise",
+   "pos": "noun",
+   "en": "a dark mark after a hit",
+   "tr": "morluk, çürük"
+  },
+  {
+   "w": "fever",
+   "pos": "noun",
+   "en": "a high body temperature",
+   "tr": "ateş (hastalık)"
+  },
+  {
+   "w": "dizzy",
+   "pos": "adjective",
+   "en": "feeling that everything is turning",
+   "tr": "başı dönen"
+  },
+  {
+   "w": "nausea",
+   "pos": "noun",
+   "en": "the feeling that you will vomit",
+   "tr": "mide bulantısı"
+  },
+  {
+   "w": "faint",
+   "pos": "verb",
+   "en": "to lose consciousness for a short time",
+   "tr": "bayılmak"
+  },
+  {
+   "w": "drown",
+   "pos": "verb",
+   "en": "to die under water",
+   "tr": "boğulmak (suda)"
+  },
+  {
+   "w": "rescue",
+   "pos": "verb",
+   "en": "to save from danger",
+   "tr": "kurtarmak"
+  },
+  {
+   "w": "vanish",
+   "pos": "verb",
+   "en": "to disappear suddenly",
+   "tr": "ortadan kaybolmak"
+  },
+  {
+   "w": "escape",
+   "pos": "verb",
+   "en": "to get away",
+   "tr": "kaçmak"
+  },
+  {
+   "w": "threaten",
+   "pos": "verb",
+   "en": "to say you will hurt someone",
+   "tr": "tehdit etmek"
+  },
+  {
+   "w": "obey",
+   "pos": "verb",
+   "en": "to do what you are told",
+   "tr": "itaat etmek"
+  },
+  {
+   "w": "disobey",
+   "pos": "verb",
+   "en": "to refuse to do what you are told",
+   "tr": "itaatsizlik etmek"
+  },
+  {
+   "w": "endure",
+   "pos": "verb",
+   "en": "to live through something hard",
+   "tr": "katlanmak, dayanmak"
+  },
+  {
+   "w": "submit",
+   "pos": "verb",
+   "en": "to give in",
+   "tr": "boyun eğmek"
+  },
+  {
+   "w": "betray",
+   "pos": "verb",
+   "en": "to be disloyal",
+   "tr": "ihanet etmek"
+  },
+  {
+   "w": "despise",
+   "pos": "verb",
+   "en": "to hate and look down on",
+   "tr": "hor görmek, nefret etmek"
+  },
+  {
+   "w": "owe",
+   "pos": "verb",
+   "en": "to have a debt",
+   "tr": "borçlu olmak"
+  },
+  {
+   "w": "belong",
+   "pos": "verb",
+   "en": "to be owned by; to fit in",
+   "tr": "ait olmak"
+  },
+  {
+   "w": "auction",
+   "pos": "noun",
+   "en": "a sale to the person who pays most",
+   "tr": "açık artırma, mezat"
+  },
+  {
+   "w": "trader",
+   "pos": "noun",
+   "en": "here: a man who buys and sells slaves",
+   "tr": "burada: köle taciri"
+  },
+  {
+   "w": "property",
+   "pos": "noun",
+   "en": "something that is owned",
+   "tr": "mülk"
+  },
+  {
+   "w": "freedom",
+   "pos": "noun",
+   "en": "the state of being free",
+   "tr": "özgürlük"
+  },
+  {
+   "w": "obedience",
+   "pos": "noun",
+   "en": "doing what you are told",
+   "tr": "itaat"
+  },
+  {
+   "w": "cruelty",
+   "pos": "noun",
+   "en": "behaviour that causes pain",
+   "tr": "zulüm, acımasızlık"
+  },
+  {
+   "w": "humiliation",
+   "pos": "noun",
+   "en": "being made to feel ashamed",
+   "tr": "aşağılanma"
+  },
+  {
+   "w": "survival",
+   "pos": "noun",
+   "en": "staying alive",
+   "tr": "hayatta kalma"
+  },
+  {
+   "w": "heritage",
+   "pos": "noun",
+   "en": "what is passed down from the past",
+   "tr": "miras"
+  },
+  {
+   "w": "literate",
+   "pos": "adjective",
+   "en": "able to read and write",
+   "tr": "okuryazar"
+  },
+  {
+   "w": "antebellum",
+   "pos": "adjective",
+   "en": "from the time before the US Civil War",
+   "tr": "Amerikan İç Savaşı öncesi"
+  },
+  {
+   "w": "reluctant",
+   "pos": "adjective",
+   "en": "not wanting to do something",
+   "tr": "isteksiz"
+  },
+  {
+   "w": "wary",
+   "pos": "adjective",
+   "en": "careful because of danger",
+   "tr": "temkinli, tetikte"
+  },
+  {
+   "w": "bitter",
+   "pos": "adjective",
+   "en": "angry and hurt",
+   "tr": "kırgın, öfkeli"
+  },
+  {
+   "w": "helpless",
+   "pos": "adjective",
+   "en": "unable to do anything",
+   "tr": "çaresiz"
+  }
+ ]
+}

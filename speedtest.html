@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Leselupe speed test</title>
+<style>body{font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:720px;margin:auto;padding:20px;color:#1d2433;background:#fff}button{font:inherit;padding:12px 20px;border:0;border-radius:10px;background:#1f5f5b;color:#fff}button:disabled{opacity:.5}li{margin:14px 0}small{color:#5a6475}#sum{font-weight:600}</style>
+<h1>Translation speed test</h1><p>Downloads about 56 MB, so use Wi-Fi. Everything runs on this device.</p>
+<button id="go">Start test</button><p id="sum" role="status"></p><ol id="out"></ol>
+<script type="module">
+import { prepare, translate } from './js/engine.js';
+const T=[['de','en','Der Prinz hat die Bittschriften auf dem Tisch liegen lassen.'],['de','tr','Der Prinz hat die Bittschriften auf dem Tisch liegen lassen.'],['de','en','Ich rufe dich morgen nach der Schule an.'],['de','tr','Ich rufe dich morgen nach der Schule an.'],['en','tr','She closed the book and looked out of the window for a long time.'],['tr','en','Kitabı kapattı ve uzun süre pencereden dışarı baktı.'],['de','en','Klagen, nichts als Klagen! Bittschriften, nichts als Bittschriften! Die traurigen Geschäfte; und man beneidet uns noch!']];
+const $=i=>document.getElementById(i);
+$('go').onclick=async()=>{ $('go').disabled=true; $('out').replaceChildren(); window.results=null;
+ try{ const t0=performance.now(); for(const [f,t] of [['de','en'],['en','tr'],['tr','en']]){ $('sum').textContent=`Loading ${f} to ${t}…`; await prepare(f,t); }
+  const load=Math.round(performance.now()-t0), rows=[]; 
+  for(const [f,t,s] of T){ const a=performance.now(), r=await translate(s,f,t), ms=Math.round(performance.now()-a); rows.push({f,t,s,out:r.text,ms});
+   const li=document.createElement('li'), sm=document.createElement('small'); sm.textContent=`${f} to ${t}, ${ms} ms${r.uncertain?', via English':''}`; li.append(s,document.createElement('br'),r.text,document.createElement('br'),sm); $('out').append(li); }
+  const max=Math.max(...rows.map(r=>r.ms)); $('sum').textContent=`Done. Loading: ${(load/1000).toFixed(1)} s. Slowest sentence: ${max} ms.`; window.results={load,rows};
+ }catch(e){ $('sum').textContent='Failed: '+e.message; window.results={error:e.message}; } $('go').disabled=false; };
+</script></html>

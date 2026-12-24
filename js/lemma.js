@@ -1,0 +1,281 @@
+// Finds the dictionary entry behind a word in a text: inflected forms, German separable verbs and
+// compounds, old spelling, Turkish suffixes. `load(dict, shard)` returns one parsed dictionary file.
+import { SHARDS, shardOf, lower } from "./dictkey.js";
+
+let load = null;
+const memo = new Map();
+export function setLoader(fn) { load = fn; memo.clear(); }
+async function raw(dict, key) {
+  const id = dict + "/" + shardOf(key, SHARDS[dict]);
+  if (!memo.has(id)) {
+    const p = load(dict, shardOf(key, SHARDS[dict]));
+    memo.set(id, p);
+    p.catch(() => memo.delete(id));
+    if (memo.size > 40) memo.delete(memo.keys().next().value);
+  }
+  const shard = await memo.get(id);
+  return Object.hasOwn(shard, key) ? shard[key] : null;
+}
+const toEntry = ([word, pos, gender, defs]) => ({ word, pos, gender, defs });
+
+// Entries for exactly this word, plus the words it is a form of.
+async function exact(word, lang) {
+  const rows = await raw(lang, lower(word, lang));
+  if (!rows) return null;
+  const entries = rows.filter(Array.isArray).map(toEntry), of = rows.filter((x) => typeof x === "string");
+  return { entries, of };
+}
+async function entriesOf(lemma, lang) {
+  return ((await exact(lemma, lang))?.entries || []).filter((e) => e.word === lemma);
+}
+
+// Entries such as "daß: formerly standard spelling of dass" lead on to the word they stand for.
+const POINTER = /\b(?:spelling|form|variant|misspelling|contraction) of ([\p{L}'’-]+)/u;
+async function follow(found, lang) {
+  let f = found, moved = false;
+  for (let i = 0; i < 4; i++) {
+    const real = f.entries.filter((e) => !POINTER.test(e.defs[0]));
+    if (real.length) { f = { ...f, entries: real }; break; }
+    const target = f.entries[0].defs[0].match(POINTER)[1];
+    let entries = await entriesOf(target, lang), lemma = target;
+    if (!entries.length) {
+      const l = ((await exact(target, lang))?.of || [])[0];
+      if (l) { lemma = l; entries = await entriesOf(l, lang); }
+    }
+    if (!entries.length || lemma === f.lemma) break;
+    f = { lemma, entries }; moved = true;
+  }
+  if (!moved || lang !== "de") return { ...f, old: moved };
+  // "lasst" is still a form: go on to "lassen".
+  const x = await exact(f.lemma, lang), only = f.entries.every((e) => /^(inflection|.*(singular|plural|participle|preterite)\b.* of )/.test(e.defs[0]));
+  if (only && x?.of.length) { const e = await entriesOf(x.of[0], lang); if (e.length) return { lemma: x.of[0], entries: e, old: true }; }
+  return { ...f, old: true };
+}
+
+const upper = (s) => /^\p{Lu}/u.test(s);
+const PREFIXES = "ab an auf aus bei dar durch ein empor entgegen entlang fest fort frei gegenüber heim her herab heran herauf heraus herbei herein herum herunter hervor hin hinab hinauf hinaus hinein hinunter hinweg hinzu los mit nach nieder statt teil um unter vor voran voraus vorbei vorüber weg weiter wieder zu zurück zusammen über".split(" ");
+const PREFIX_SET = new Set(PREFIXES);
+
+function oldSpelling(w) {
+  const out = [];
+  if (w.includes("ß")) out.push(w.replace(/ß/g, "ss"));
+  if (/ss/.test(w)) out.push(w.replace(/ss/, "ß"));
+  if (/th/i.test(w)) out.push(w.replace(/th/g, "t").replace(/^Th/, "T"));
+  if (/ey/.test(w)) out.push(w.replace(/ey/g, "ei"));
+  if (/ir(en|t|te|ten)$/.test(w)) out.push(w.replace(/ir(en|t|te|ten)$/, "ier$1"));
+  if (/[^eaiou]et$/.test(w)) out.push(w.replace(/et$/, "t")); // "lieset", "gehet"
+  if (/fodert|foder/.test(w)) out.push(w.replace("foder", "forder"));
+  if (/ömmt$/.test(w)) out.push(w.replace(/ömmt$/, "ommt"));
+  if (/['’]s$/.test(w)) out.push(w.slice(0, -2)); // "ist's"
+  if (/[^e]$/.test(w) && w.length > 3) out.push(w + "e"); // "hätt", "möcht"
+  if (/e[nrsm]?$/.test(w) && w.length > 6) out.push(w.replace(/e[nrsm]?$/, "")); // "geschehenen"
+  if (/['’]$/.test(w)) out.push(w.slice(0, -1) + "e", w.slice(0, -1));
+  return out;
+}
+
+/** The clause around the tapped word: tokens up to the next comma, dash, semicolon or full stop. */
+function clauseAfter(sentence, end) {
+  const rest = sentence.slice(end), stop = rest.search(/[,;:.!?…–—(]|\s-\s|\s(?:und|oder|aber|denn|sondern)\s/);
+  return (stop < 0 ? rest : rest.slice(0, stop)).match(/[\p{L}\p{M}'’]+/gu) || [];
+}
+function clauseBefore(sentence, start) {
+  const head = sentence.slice(0, start), cut = Math.max(...[",", ";", ":", ".", "!", "?", "…", "–", "—"].map((c) => head.lastIndexOf(c)));
+  return [...head.slice(cut + 1).matchAll(/[\p{L}\p{M}'’]+/gu)].map((m) => m[0]);
+}
+async function verbLemmas(word, lang) {
+  const x = await exact(word, lang);
+  if (!x) return [];
+  const out = new Set(x.entries.filter((e) => e.pos === "verb" && !upper(e.word)).map((e) => e.word));
+  for (const l of x.of) if (!upper(l) && (await entriesOf(l, lang)).some((e) => e.pos === "verb")) out.add(l);
+  return [...out];
+}
+// "rufe ... an" -> anrufen. Works when the verb or its prefix is tapped.
+async function separable(word, sentence, at) {
+  const start = at ?? sentence.indexOf(word);
+  if (start < 0) return null;
+  const tail = clauseAfter(sentence, start + word.length), w = word.toLowerCase();
+  const join = async (verb, prefix) => {
+    for (const v of await verbLemmas(verb, "de")) {
+      const e = (await entriesOf(prefix + v, "de")).filter((x) => x.pos === "verb");
+      if (e.length) return { lemma: prefix + v, entries: e, parts: [verb, prefix] };
+    }
+    return null;
+  };
+  if (!upper(word) || start === 0) {
+    const last = tail.at(-1)?.toLowerCase();
+    if (last && PREFIX_SET.has(last)) { const r = await join(w, last); if (r) return r; }
+  }
+  if (PREFIX_SET.has(w) && !tail.length) {
+    const before = clauseBefore(sentence, start);
+    for (let i = 0; i < before.length; i++) {
+      if (upper(before[i]) && i > 0) continue;
+      const r = await join(before[i].toLowerCase(), w);
+      if (r) return r;
+    }
+  }
+  return null;
+}
+
+const LINK = ["", "s", "es", "n", "en", "er", "e", "ens"];
+async function nounHead(s) {
+  const cap = s[0].toUpperCase() + s.slice(1), x = await exact(cap, "de");
+  if (!x) return null;
+  const own = x.entries.filter((e) => e.pos === "noun" && e.word === cap);
+  if (own.length) return { lemma: cap, entries: own };
+  for (const l of x.of) { const e = (await entriesOf(l, "de")).filter((y) => y.pos === "noun"); if (e.length) return { lemma: l, entries: e }; }
+  return null;
+}
+async function compound(word) {
+  if (!upper(word) || word.length < 7) return null;
+  const w = word.toLowerCase();
+  for (let i = 3; i <= w.length - 3; i++) { // longest second part first: its meaning carries the word
+    const head = await nounHead(w.slice(i));
+    if (!head) continue;
+    const first = w.slice(0, i);
+    for (const l of LINK) {
+      if (!first.endsWith(l) || first.length - l.length < 3) continue;
+      const stem = first.slice(0, first.length - l.length);
+      const n = await nounHead(stem);
+      if (n && n.entries.some((e) => e.word.toLowerCase() === stem)) return { head, whole: word.slice(0, i) + head.lemma.toLowerCase(), parts: [n, head] };
+      const verb = l === "" ? (await entriesOf(stem + "en", "de")).filter((e) => e.pos === "verb") : [];
+      if (verb.length) return { head, whole: word.slice(0, i) + head.lemma.toLowerCase(), parts: [{ lemma: stem + "en", entries: verb }, head] };
+      const adj = l === "" ? (await entriesOf(stem, "de")).filter((e) => e.pos === "adjective") : [];
+      if (adj.length) return { head, whole: word.slice(0, i) + head.lemma.toLowerCase(), parts: [{ lemma: stem, entries: adj }, head] };
+    }
+  }
+  return null;
+}
+
+// ---- Turkish: peel suffixes from the end and check every remaining stem against the dictionary.
+const A = "[ae]", I4 = "[ıiuü]";
+const NOUN_SUFFIX = [
+  `l${A}r`, `(?:[ns]?${I4}|y?${I4})`, `n?${I4}n`, `[yn]?${A}`, `n?[dt]${A}`, `n?[dt]${A}n`, `y?l${A}`, `${I4}?m`, `${I4}?n`, `${I4}?m${I4}z`, `${I4}?n${I4}z`,
+  `l${A}r${I4}`, `[dt]${A}ki`, `n?${I4}nki`, `y?${I4}m`, `s${I4}n`, `y?${I4}z`, `[dt]${I4}r`, `y?[dt]${I4}`, `y?m${I4}ş`, `y?s${A}`, `[cç]${A}`, `l${I4}`, `s${I4}z`, `l${I4}[kğ]`, `y?ken`, `ki`,
+].map((s) => new RegExp(`(?:${s})$`, "u"));
+const VERB_SUFFIX = [
+  `m`, `k`, `n`, `n${I4}z`, `l${A}r`, `[dt]${I4}`, `m${I4}ş`, `${I4}?yor`, `y?${A}c${A}[kğ]`, `${I4}r`, `${A}r`, `r`, `m${A}z`, `m${A}`, `m`, `s${A}`, `y?${A}`, `y?${I4}p`, `y?${A}r${A}k`, `y?${I4}nc${A}`, `y?${A}n`,
+  `[dt]${I4}[kğ]`, `${I4}m`, `s${I4}n`, `s${I4}n${I4}z`, `y?${I4}z`, `${I4}n`, `y?[dt]${I4}`, `y?m${I4}ş`, `y?s${A}`, `m${A}l${I4}`, `y?${A}bil`, `${I4}l`, `[dt]${I4}r`, `m${A}[kğ]`, `ken`, `ki`,
+].map((s) => new RegExp(`(?:${s})$`, "u"));
+// Case endings follow a verb only when it has been turned into a noun ("okuduğum-u", "gelme-den").
+const VERB_CASE = [`n?[dt]${A}n?`, `[yn]?${A}`, `[yn]?${I4}`, `n?${I4}n`].map((s) => new RegExp(`(?:${s})$`, "u"));
+const VERBAL_NOUN = new RegExp(`(?:[dt]${I4}[kğ]|${A}c${A}[kğ]|m${A}[kğ]?|y${A}n)(?:l${A}r)?(?:${I4}(?:m|n|m${I4}z|n${I4}z)?)?$`, "u");
+const SOFT = { b: "p", c: "ç", d: "t", ğ: "k", g: "k" };
+function stems(s) {
+  const out = [s], last = s.at(-1);
+  if (SOFT[last]) out.push(s.slice(0, -1) + SOFT[last]);
+  return out;
+}
+async function turkish(word) {
+  const start = lower(word.replace(/['’].*$/u, ""), "tr"); // Ankara'da -> Ankara
+  const best = [];
+  const walk = async (kind, rules, max) => {
+    let layer = new Set([start]); const seen = new Set(layer);
+    for (let depth = 0; depth <= max && layer.size; depth++) {
+      for (const s of layer) for (const st of stems(s)) {
+        const tries = kind === "verb" ? ["mak", "mek"].map((x) => st + x) : [st];
+        if (kind === "verb" && !depth) continue;
+        for (const t of tries) {
+          const list = await raw("tr", t);
+          const hit = (list || []).filter(Array.isArray).map(toEntry).filter((e) => lower(e.word, "tr") === t && (kind === "verb" ? e.pos === "verb" : !["verb", "suffix"].includes(e.pos)) && !/possessive of|^(initialism|abbreviation|acronym) of|\bof \p{L}+$/u.test(e.defs[0]));
+          if (kind === "noun") hit.sort((a, b) => (b.pos === "noun") - (a.pos === "noun"));
+          if (hit.length) best.push({ lemma: hit[0].word, entries: hit, stem: st.length, depth, kind });
+        }
+      }
+      const next = new Set();
+      for (const s of layer) for (const re of kind === "verb" ? [...rules, ...VERB_CASE] : rules) {
+        const m = s.match(re);
+        if (!m || !m[0]) continue;
+        const t = s.slice(0, m.index);
+        if (kind === "verb" && VERB_CASE.includes(re) && !VERBAL_NOUN.test(t)) continue;
+        if (t.length >= 2 && /[aeıioöuü]/.test(t) && !seen.has(t)) { seen.add(t); next.add(t); }
+      }
+      layer = next;
+    }
+  };
+  await walk("noun", NOUN_SUFFIX, 5);
+  await walk("verb", VERB_SUFFIX, 6);
+  // The longest stem explains the word with the fewest guesses.
+  best.sort((a, b) => b.stem - a.stem || a.depth - b.depth);
+  // "gelmeden" is better explained by "gelmek" than by the verbal noun "gelme".
+  for (const v of best.filter((x) => x.kind === "verb")) { const i = best.findIndex((x) => x.depth > 0 && x.lemma + "k" === v.lemma), j = best.indexOf(v); if (i >= 0 && i < j) { best.splice(j, 1); best.splice(i, 0, v); } }
+  const seen = new Set();
+  return best.filter((x) => !seen.has(x.lemma) && seen.add(x.lemma)).slice(0, 3);
+}
+
+const EN_IRREGULAR = Object.fromEntries("was:be were:be been:be am:be is:be are:be had:have has:have did:do done:do does:do went:go gone:go said:say made:make took:take taken:take came:come saw:see seen:see knew:know known:know got:get gotten:get gave:give given:give found:find thought:think told:tell became:become left:leave felt:feel brought:bring began:begin begun:begin kept:keep held:hold wrote:write written:write stood:stand heard:hear let:let meant:mean met:meet ran:run paid:pay sat:sit spoke:speak spoken:speak lay:lie lain:lie led:lead grew:grow grown:grow lost:lose fell:fall fallen:fall sent:send built:build understood:understand drew:draw drawn:draw broke:break broken:break spent:spend cut:cut rose:rise risen:rise drove:drive driven:drive bought:buy wore:wear worn:wear chose:choose chosen:choose slept:sleep woke:wake woken:wake caught:catch taught:teach fought:fight sought:seek threw:throw thrown:throw flew:fly flown:fly shook:shake shaken:shake hid:hide hidden:hide struck:strike sang:sing sung:sing swam:swim swum:swim ate:eat eaten:eat drank:drink drunk:drink forgot:forget forgotten:forget froze:freeze frozen:freeze stole:steal stolen:steal swore:swear sworn:swear tore:tear torn:tear bit:bite bitten:bite bled:bleed fed:feed fled:flee hung:hang shot:shoot stuck:stick swept:sweep wept:weep crept:creep bent:bend lent:lend dealt:deal dug:dig won:win sold:sell slid:slide spun:spin children:child men:man women:woman feet:foot teeth:tooth mice:mouse geese:goose people:person lives:life wives:wife knives:knife leaves:leaf selves:self thieves:thief wolves:wolf better:good best:good worse:bad worst:bad".split(" ").map((x) => x.split(":")));
+export function englishStems(word) {
+  const w = word.toLowerCase().replace(/['’]s?$/, ""), out = [w];
+  if (EN_IRREGULAR[w]) out.push(EN_IRREGULAR[w]);
+  const add = (re, ...subs) => { if (re.test(w)) for (const s of subs) out.push(w.replace(re, s)); };
+  add(/ies$/, "y", "ie"); add(/(s|x|z|ch|sh|o)es$/, "$1", "$1e"); add(/s$/, "");
+  add(/ied$/, "y", "ie"); add(/([b-df-hj-np-tv-z])\1(ed|ing|er|est)$/, "$1", "$1$1"); add(/ed$/, "", "e"); add(/ing$/, "", "e");
+  add(/ier$/, "y"); add(/iest$/, "y"); add(/er$/, "", "e"); add(/est$/, "", "e"); add(/ily$/, "y"); add(/ly$/, "");
+  return [...new Set(out)].filter((x) => x.length > 1);
+}
+
+/** Turkish equivalents of a base form, from FreeDict. */
+export async function toTurkish(word, lang) {
+  if (lang === "de") return (await raw("de-tr", lower(word, "de"))) || [];
+  if (lang === "en") for (const s of englishStems(word)) { const r = await raw("en-tr", s); if (r) return r; }
+  return [];
+}
+
+/**
+ * Look up a word. Returns null or { lemma, entries, kind, uncertain, others, parts }.
+ * kind: exact | form | separable | old | compound | suffix
+ */
+export async function lookup(word, lang, sentence = "", at = null) {
+  if (lang === "tr") {
+    const x = await exact(word, "tr"), low = lower(word, "tr");
+    const own = (x?.entries || []).filter((e) => lower(e.word, "tr") === low);
+    const common = own.filter((e) => e.pos !== "name");
+    if (common.length || (own.length && upper(word))) return { lemma: (common[0] || own[0]).word, entries: common.length ? common : own, kind: "exact", uncertain: false, others: [] };
+    const direct = [];
+    for (const l of x?.of || []) { const e = await entriesOf(l, "tr"); if (e.length) direct.push({ lemma: l, entries: e }); }
+    if (direct.length) return { ...direct[0], kind: "form", uncertain: direct.length > 1, others: direct.slice(1, 3) };
+    const guess = await turkish(word);
+    return guess.length ? { lemma: guess[0].lemma, entries: guess[0].entries, kind: "suffix", uncertain: true, others: guess.slice(1) } : null;
+  }
+  if (lang !== "de") return null;
+
+  const sep = sentence ? await separable(word, sentence, at) : null;
+  if (sep) return { lemma: sep.lemma, entries: sep.entries, kind: "separable", uncertain: true, others: [], parts: sep.parts };
+
+  const start = at ?? sentence.indexOf(word), first = !sentence || start <= 0 || /[.!?…:„“"»«(–—]\s*$/.test(sentence.slice(0, start));
+  const direct = async (w) => {
+    const x = await exact(w, "de");
+    if (!x) return null;
+    const found = [];
+    // German capitalises nouns, so case tells "Arm" from "arm", except at the start of a sentence.
+    const fits = (l) => first || upper(l) === upper(w);
+    const own = x.entries.filter((e) => fits(e.word) && e.word.toLowerCase() === w.toLowerCase());
+    for (const name of [...new Set(own.map((e) => e.word))]) found.push({ lemma: name, entries: own.filter((e) => e.word === name), own: true });
+    for (const l of x.of) if (fits(l) && !found.some((f) => f.lemma === l)) { const e = await entriesOf(l, "de"); if (e.length) found.push({ lemma: l, entries: e }); }
+    if (!found.length) for (const l of [...new Set([...x.entries.map((e) => e.word), ...x.of])]) { const e = await entriesOf(l, "de"); if (e.length) found.push({ lemma: l, entries: e }); }
+    if (!found.length) return null;
+    // Prefer everyday readings over names; at a sentence start prefer the lower-case word.
+    const rank = (f) => (f.entries.every((e) => e.pos === "name") ? 4 : 0) + (first && upper(f.lemma) ? 1 : 0) + (f.own ? 0 : .5);
+    found.sort((a, b) => rank(a) - rank(b));
+    return found;
+  };
+  let found = await direct(word), kind = "";
+  if (!found) for (const v of oldSpelling(word)) { found = await direct(v); if (found) { kind = "old"; break; } }
+  if (found) {
+    const seen = new Set(), list = [];
+    for (const f of found.slice(0, 5)) {
+      const g = await follow(f, "de");
+      if (!seen.has(g.lemma)) { seen.add(g.lemma); list.push({ ...g, own: f.own }); }
+    }
+    const f = list[0], others = list.slice(1, 3).map(({ lemma, entries }) => ({ lemma, entries }));
+    return { lemma: f.lemma, entries: f.entries, kind: kind || (f.old ? "old" : f.own ? "exact" : "form"), uncertain: !f.own && others.length > 0, others };
+  }
+  for (const p of PREFIXES) if (word.toLowerCase().startsWith(p) && word.length > p.length + 3) { // "hereintritt"
+    for (const v of await verbLemmas(word.toLowerCase().slice(p.length), "de")) {
+      const e = (await entriesOf(p + v, "de")).filter((x) => x.pos === "verb");
+      if (e.length) return { lemma: p + v, entries: e, kind: "form", uncertain: true, others: [] };
+    }
+  }
+  const c = await compound(word);
+  if (c) return { lemma: c.whole, entries: c.head.entries, kind: "compound", uncertain: true, others: [], parts: c.parts };
+  return null;
+}

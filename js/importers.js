@@ -11,18 +11,30 @@ export async function importFile(file, onProgress = () => {}) {
   const name = file.name || "Untitled";
   const ext = (name.split(".").pop() || "").toLowerCase();
   let book;
-  if (ext === "epub" || file.type === "application/epub+zip") {
-    book = await parseEpub(await file.arrayBuffer(), onProgress);
-  } else if (ext === "pdf" || file.type === "application/pdf") {
-    book = await parsePdf(await file.arrayBuffer(), onProgress);
+  const buf = await file.arrayBuffer();
+  const magic = String.fromCharCode(...new Uint8Array(buf, 0, Math.min(1024, buf.byteLength)));
+  if (magic.includes("%PDF-")) {
+    book = await parsePdf(buf, onProgress);
+  } else if (ext === "epub" || (magic.startsWith("PK") && magic.includes("epub"))) {
+    book = await parseEpub(buf, onProgress);
   } else if (ext === "txt" || ext === "text" || file.type.startsWith("text/")) {
-    book = parseTxt(await file.text());
+    book = parseTxt(decodeText(buf));
   } else {
     throw new Error("This file type isn't supported. Use an EPUB, PDF or TXT file.");
   }
   if (!book.title) book.title = name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ");
   return finalizeBook(book);
 }
+
+// UTF-8 first; older German and Turkish files are usually Windows-1254.
+function decodeText(buf) {
+  const b = new Uint8Array(buf);
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder("utf-16le").decode(b);
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder("utf-16be").decode(b);
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch (e) { return new TextDecoder("windows-1254").decode(b); }
+}
+// "Hin- und Rückweg" keeps its hyphen; "Geschichts-" + "buch" loses it.
+const JOINS = /^(?!(?:und|oder|bis|sowie|and|or|ve|veya)\s)\p{Ll}/u;
 
 export function finalizeBook(book) {
   let blocks = book.blocks.filter((b) => b.s && b.s.trim());
@@ -70,7 +82,7 @@ export function parseTxt(raw) {
     if (!lines.length) continue;
     const joined = lines.reduce((acc, line) => {
       if (!acc) return line;
-      if (/[\p{L}]-$/u.test(acc) && /^\p{Ll}/u.test(line)) return acc.slice(0, -1) + line;
+      if (/[\p{L}]-$/u.test(acc) && JOINS.test(line)) return acc.slice(0, -1) + line;
       return acc + " " + line;
     }, "");
     const s = normalizeSpace(joined);
@@ -92,7 +104,11 @@ function isHeading(s, lineCount) {
 // ---------- EPUB ----------
 export async function parseEpub(buf, onProgress = () => {}) {
   if (!globalThis.JSZip) throw new Error("The EPUB reader didn't load. Check your connection and reload.");
-  const zip = await JSZip.loadAsync(buf);
+  const zip = await JSZip.loadAsync(buf).catch(() => { throw new Error("This EPUB is damaged and can't be read."); });
+  const locks = parseXml(await readZipText(zip, "META-INF/encryption.xml"));
+  if ([...locks.getElementsByTagNameNS("*", "CipherReference")].some((r) => /\.x?html?$/i.test(r.getAttribute("URI") || ""))) {
+    throw new Error("This EPUB is copy-protected (DRM), so it only opens in the shop's own app.");
+  }
   const containerXml = await readZipText(zip, "META-INF/container.xml");
   if (!containerXml) throw new Error("This EPUB is missing its table of contents file.");
   const container = parseXml(containerXml);
@@ -112,7 +128,7 @@ export async function parseEpub(buf, onProgress = () => {}) {
   const spine = [...opf.getElementsByTagNameNS("*", "itemref")]
     .filter((r) => r.getAttribute("linear") !== "no")
     .map((r) => manifest[r.getAttribute("idref")])
-    .filter((m) => m && /html|xml/.test(m.type));
+    .filter((m) => m && (/html|xml/.test(m.type) || (!m.type && /\.x?html?$/i.test(m.href))));
   const blocks = [];
   for (let i = 0; i < spine.length; i++) {
     onProgress(`Reading chapter ${i + 1} of ${spine.length}`);
@@ -150,36 +166,46 @@ const SKIP = new Set(["script", "style", "nav", "head", "svg", "math", "img", "a
 const BLOCKY = new Set(["div", "section", "article", "blockquote", "main", "aside", "header", "footer", "body", "ul", "ol", "dl", "table", "tbody", "thead", "tr", "figure", "center"]);
 
 function collectBlocks(el, out) {
-  for (const child of el.children) {
-    const tag = child.localName ? child.localName.toLowerCase() : "";
+  let loose = ""; // text and inline elements that sit directly between blocks
+  const flush = () => { const s = normalizeSpace(loose); if (s.length > 1) out.push({ h: 0, s }); loose = ""; };
+  for (const child of el.childNodes) {
+    if (child.nodeType === 3 || child.nodeType === 4) { loose += child.data; continue; }
+    if (child.nodeType !== 1) continue;
+    const tag = child.localName.toLowerCase();
     if (SKIP.has(tag)) continue;
-    if (child.getAttribute && /pagenum|page-?number/i.test(child.getAttribute("class") || "")) continue;
+    if (/pagenum|page-?number/i.test(child.getAttribute("class") || "")) continue;
     if (LEAF.has(tag)) {
-      const s = normalizeSpace(child.textContent || "");
+      flush();
+      const s = normalizeSpace(textOf(child));
       if (s) out.push({ h: /^h[1-4]$/.test(tag) ? 1 : 0, s });
-    } else if (BLOCKY.has(tag)) {
-      const hasBlockKids = [...child.children].some((c) => {
-        const t = c.localName ? c.localName.toLowerCase() : "";
-        return LEAF.has(t) || BLOCKY.has(t);
-      });
-      if (hasBlockKids) collectBlocks(child, out);
-      else {
-        const s = normalizeSpace(child.textContent || "");
-        if (s) out.push({ h: 0, s });
-      }
-    } else {
-      // inline element directly inside a container: treat as its own small paragraph
-      const s = normalizeSpace(child.textContent || "");
-      if (s && s.length > 1) out.push({ h: 0, s });
+    } else if (BLOCKY.has(tag) || child.querySelector("p, div, h1, h2, h3, li")) {
+      flush();
+      collectBlocks(child, out);
+    } else loose += tag === "br" ? " " : textOf(child);
+  }
+  flush();
+}
+// Like textContent, but a line break separates words and page numbers are left out.
+function textOf(el) {
+  let t = "";
+  for (const n of el.childNodes) {
+    if (n.nodeType === 3 || n.nodeType === 4) t += n.data;
+    else if (n.nodeType === 1) {
+      const tag = n.localName.toLowerCase();
+      if (tag === "br") t += " ";
+      else if (!SKIP.has(tag) && !/pagenum|page-?number/i.test(n.getAttribute("class") || "")) t += textOf(n);
     }
   }
+  return t;
 }
 
 // ---------- PDF ----------
 export async function parsePdf(buf, onProgress = () => {}) {
   const pdfjs = await import("../vendor/pdf.min.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdf.worker.min.mjs", import.meta.url).href;
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise.catch((e) => {
+    throw new Error(e.name === "PasswordException" ? "This PDF is password-protected, so it can't be opened." : "This PDF is damaged and can't be read.");
+  });
   let title = "", author = "";
   try {
     const meta = await doc.getMetadata();
@@ -201,7 +227,7 @@ export async function parsePdf(buf, onProgress = () => {}) {
         if (cur && cur.s.trim()) lines.push(cur);
         cur = { s: "", y, x, h, page: p };
       }
-      cur.s += it.str;
+      cur.s += it.str.replace(/\u00ad\s*$/, it.hasEOL ? "-" : "");
       if (it.hasEOL) {
         if (cur.s.trim()) lines.push(cur);
         cur = null;
@@ -211,8 +237,8 @@ export async function parsePdf(buf, onProgress = () => {}) {
     totalChars += tc.items.reduce((n, it) => n + (it.str ? it.str.length : 0), 0);
     page.cleanup();
   }
-  if (totalChars < 20 * Math.max(1, doc.numPages) * 0.1) {
-    throw new Error("This PDF has no text layer (it's scanned images), so words can't be tapped. Try an EPUB or a text PDF.");
+  if (totalChars < 25 * doc.numPages) {
+    throw new Error("This PDF is a scan: its pages are pictures, so there is no text to read or translate. Try a PDF with selectable text, or an EPUB.");
   }
 
   // Page numbers and running headers sit at the top or bottom edge of a page, at the same height on many pages.
@@ -232,7 +258,7 @@ export async function parsePdf(buf, onProgress = () => {}) {
     if (!edge.has(i)) return true;
     const s = l.s.trim();
     if (/^[-–—\s]*(\d{1,4}|[ivxlc]{1,7})[-–—\s]*$/i.test(s)) return false;
-    return !(pages >= 3 && s.length < 90 && freq.get(edgeKey(l)) >= Math.max(3, pages * 0.3));
+    return !(pages >= 3 && s.length < 160 && freq.get(edgeKey(l)) >= Math.max(3, pages * 0.3));
   });
 
   // typical line spacing, length and font size
@@ -295,7 +321,7 @@ export async function parsePdf(buf, onProgress = () => {}) {
     }
     if (newPara) flush();
     if (!para) para = s;
-    else if (/[\p{L}]-$/u.test(para) && /^\p{Ll}/u.test(s)) para = para.slice(0, -1) + s;
+    else if (/[\p{L}]-$/u.test(para) && JOINS.test(s)) para = para.slice(0, -1) + s;
     else para += " " + s;
   }
   flush();

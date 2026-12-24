@@ -1,7 +1,12 @@
 import * as db from "./db.js";
 import { importFile, buildSections, finalizeBook } from "./importers.js";
 import { WORD_RE, wordAt, sentenceAt, countWords } from "./text.js";
-import { translate, lookupWord, LANG_NAMES, onDeviceStatus, onlineCharsToday, QuotaError } from "./translate.js";
+import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload } from "./translate.js";
+import * as engine from "./engine.js";
+import { lookup, toTurkish, englishStems } from "./lemma.js";
+import { storedShare, downloadAll } from "./dictionary.js";
+import { recognize } from "./recognize.js";
+import { isDue, schedule, queue, daysUntil } from "./srs.js";
 import { searchGutenberg, fetchGutenbergBook } from "./gutenberg.js";
 import { SAMPLE_BOOK } from "./sample.js";
 
@@ -18,7 +23,7 @@ function h(tag, props = {}, ...kids) {
     else if (k === "html") el.innerHTML = v; // trusted static markup only (icons)
     else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
     else if (k === "dataset") Object.assign(el.dataset, v);
-    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k === "style" && typeof v === "object") for (const [n, x] of Object.entries(v)) n.startsWith("--") ? el.style.setProperty(n, x) : (el.style[n] = x);
     else if (typeof v === "boolean" || k === "value") el[k] = v;
     else el.setAttribute(k, String(v));
   }
@@ -36,6 +41,7 @@ const I = {
   star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.8z"/></svg>',
   upload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>',
   more: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   prev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>',
   next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6l6 6-6 6"/></svg>',
   toc: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg>',
@@ -93,7 +99,7 @@ function download(filename, text, type) {
 function hueFor(s) {
   let x = 0;
   for (const c of s) x = (x * 31 + c.charCodeAt(0)) >>> 0;
-  return ["#2f6f68", "#7a4a2f", "#3d5a8a", "#6b4f7a", "#8a6a1f", "#4f6b3a", "#8a3f4a"][x % 7];
+  return ["#17675f", "#8c3b2e", "#2f4f86", "#6a4480", "#7d5a12", "#3f6630", "#93385a", "#26596e"][x % 8];
 }
 async function requestPersist() {
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { /* optional */ }
@@ -101,8 +107,9 @@ async function requestPersist() {
 
 // ---------------------------------------------------------------- settings
 let settings = {
-  target: (navigator.language || "").toLowerCase().startsWith("tr") ? "tr" : "en",
-  engine: "auto",
+  target: "en", // English by default; Turkish can be picked in Settings
+  online: undefined, // MyMemory; decided in loadSettings, off by default
+  shelf: "",
   theme: "system",
   fontSize: 19,
   lineHeight: 1.7,
@@ -114,6 +121,9 @@ let settings = {
 async function loadSettings() {
   const s = await db.kvGet("settings").catch(() => null);
   if (s) settings = { ...settings, ...s };
+  // People who chose the online translator or gave an email before keep it.
+  if (settings.online === undefined) settings.online = settings.engine === "online" || !!settings.email;
+  delete settings.engine;
   applyLook();
 }
 function saveSettings() {
@@ -138,13 +148,15 @@ async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   const name = parts[0] || "library";
   document.body.classList.toggle("reading", name === "read");
-  document.querySelectorAll(".tabs a").forEach((a) => a.setAttribute("aria-current", a.dataset.route === name ? "page" : "false"));
+  document.querySelectorAll(".tabs a").forEach((a) => a.setAttribute("aria-current", a.dataset.route === ({ class: "words", practice: "words" }[name] || name) ? "page" : "false"));
   view.textContent = "";
   window.scrollTo(0, 0);
   try {
     if (name === "read" && parts[1]) await renderReader(decodeURIComponent(parts[1]));
     else if (name === "discover") await renderDiscover();
     else if (name === "words") await renderWords();
+    else if (name === "class" && parts[1]) await renderClass(parts[1]);
+    else if (name === "practice") await renderPractice(parts[1] ? decodeURIComponent(parts[1]) : "");
     else if (name === "stats") await renderStats();
     else if (name === "settings") await renderSettings();
     else await renderLibrary();
@@ -154,76 +166,164 @@ async function route() {
   }
 }
 
+// ---------------------------------------------------------------- school catalog
+let catalog = { grades: [], books: [] };
+let shelves = [];
+async function loadCatalog() {
+  try { catalog = await (await fetch("data/catalog.json")).json(); } catch (e) { console.error(e); }
+  shelves = [...catalog.grades, { id: "other", name: "Other" }];
+}
+const schoolBook = (id) => (id ? catalog.books.find((b) => b.id === id) : null) || null;
+const classLists = new Map();
+async function classList(id) {
+  if (!schoolBook(id)?.words) return null;
+  if (!classLists.has(id)) {
+    classLists.set(id, fetch(`data/wordlists/${id}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      .then((l) => { if (!l) classLists.delete(id); return l; }));
+  }
+  return classLists.get(id);
+}
+// Books saved before the grade shelves existed are matched once.
+async function matchOldBooks(books) {
+  for (const b of books) {
+    if (b.catalogId !== undefined) continue;
+    b.catalogId = recognize(catalog.books, { title: b.title, author: b.author, fileName: b.title })?.id || null;
+    await db.put("books", b);
+  }
+}
+const shelfOf = (b) => schoolBook(b.catalogId)?.grade || b.shelf || "other";
+
+// ---------------------------------------------------------------- dialog
+function dialog(title, body, actions) {
+  return new Promise((done) => {
+    const d = h("dialog", { class: "dialog", "aria-label": title }, h("h2", {}, title), body,
+      h("div", { class: "dialog-actions" }, actions.map((a) => h("button", { class: "btn " + (a.class || ""), onclick: () => d.close(a.value) }, a.label))));
+    d.addEventListener("close", () => { d.remove(); done(d.returnValue || ""); });
+    d.addEventListener("click", (e) => { if (e.target === d) d.close(""); });
+    document.body.append(d);
+    d.showModal();
+  });
+}
+
 // ---------------------------------------------------------------- library
 async function saveNewBook(book, extra = {}) {
-  const id = db.uid();
-  const sections = buildSections(book.blocks);
+  const id = extra.id || db.uid();
+  const sections = extra.sections || buildSections(book.blocks);
   const totalWords = book.blocks.reduce((n, b) => n + countWords(b.s), 0);
   await db.put("content", { id, blocks: book.blocks });
   await db.put("books", {
-    id, title: book.title, author: book.author, lang: book.lang, sections, totalWords,
+    title: book.title, author: book.author, lang: book.lang, totalWords,
     blockCount: book.blocks.length, addedAt: Date.now(), lastOpenedAt: 0,
-    progress: { block: 0, percent: 0, seconds: 0, finishedAt: null }, ...extra,
+    progress: { block: 0, percent: 0, seconds: 0, finishedAt: null }, catalogId: null, ...extra, id, sections,
   });
   requestPersist();
   return id;
 }
+async function openBundled(c) {
+  const id = "school-" + c.id;
+  if (!(await db.get("books", id)) || !(await db.get("content", id))) {
+    busy("Opening the book…");
+    try {
+      const res = await fetch(c.bundled);
+      if (!res.ok) throw new Error();
+      const data = await res.json(), blocks = [], sections = [];
+      for (const ch of data.chapters) {
+        const start = blocks.length;
+        blocks.push({ h: 1, s: ch.title }, ...ch.paras.map((s) => ({ h: 0, s })));
+        sections.push({ title: ch.title, start, end: blocks.length });
+      }
+      await saveNewBook({ title: c.title, author: c.author, lang: c.lang, blocks }, { id, sections, source: "school", catalogId: c.id });
+    } catch (e) { toast("The book couldn't be loaded. Check your connection and try again.", "error"); return; } finally { busy(null); }
+  }
+  location.hash = "#/read/" + id;
+}
 
-async function handleFiles(files) {
-  let lastId = null;
+async function handleFiles(files, wanted = null) {
+  let last = null;
   for (const f of files) {
     busy(`Importing ${f.name}…`);
     try {
       const book = await importFile(f, (m) => busy(`${f.name}: ${m}`));
-      lastId = await saveNewBook(book, { source: "file" });
-      toast(`Added “${book.title}”`);
+      const front = book.blocks.slice(0, 120).map((b) => b.s).join("\n").slice(0, 8000);
+      const c = schoolBook(wanted) || recognize(catalog.books, { fileName: f.name, title: book.title, author: book.author, front });
+      if (c) { book.title = c.title; book.author = c.author; }
+      await saveNewBook(book, { source: "file", catalogId: c?.id || null });
+      last = c ? c.grade : "other";
+      const shelf = shelves.find((s) => s.id === last).name;
+      toast(c ? `“${c.title}” is in ${shelf}.` : `“${book.title}” isn't on a school list, so it's in ${shelf}.`);
     } catch (e) {
       console.error(e);
-      toast(`${f.name}: ${e.message}`, "error");
+      busy(null);
+      await dialog("This file couldn't be added", h("div", {}, h("p", { class: "fine" }, f.name), h("p", {}, e.name === "QuotaExceededError" ? "There isn't enough free storage on this device." : e.message)), [{ label: "OK", class: "primary" }]);
     }
   }
   busy(null);
+  if (last) { settings.shelf = last; saveSettings(); }
   if (location.hash.replace(/^#\/?/, "").split("/")[0] in { "": 1, library: 1 }) route();
-  return lastId;
 }
-
-function fileButton(label, primary = true) {
-  const input = h("input", { type: "file", accept: ".epub,.pdf,.txt,application/epub+zip,application/pdf,text/plain", multiple: true, class: "visually-hidden", id: "fileIn" + Math.random().toString(36).slice(2, 7) });
-  input.addEventListener("change", () => { if (input.files.length) handleFiles([...input.files]); input.value = ""; });
-  const lab = h("label", { class: "btn" + (primary ? " primary" : ""), for: input.id, tabindex: 0, role: "button" }, icon("upload"), label);
-  lab.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
-  return h("span", { class: "file-btn" }, input, lab);
-}
+let pickFor = null;
+const picker = h("input", { type: "file", accept: ".epub,.pdf,.txt,application/epub+zip,application/pdf,text/plain", multiple: true, hidden: true });
+picker.addEventListener("change", () => { const files = [...picker.files]; picker.value = ""; if (files.length) handleFiles(pickFor ? files.slice(0, 1) : files, pickFor); });
+document.body.append(picker);
+function pickFiles(catalogId = null) { pickFor = catalogId; picker.multiple = !catalogId; picker.click(); }
+const importButton = (label = "Import a book") => h("button", { class: "btn primary", onclick: () => pickFiles() }, icon("upload"), label);
 
 async function renderLibrary() {
-  const books = (await db.getAll("books")).sort((a, b) => (b.lastOpenedAt || b.addedAt) - (a.lastOpenedAt || a.addedAt));
+  const books = await db.getAll("books");
+  await matchOldBooks(books);
   const words = await db.getAll("words");
   const wcount = {};
   words.forEach((w) => { wcount[w.bookId] = (wcount[w.bookId] || 0) + 1; });
+  const recent = books.filter((b) => b.lastOpenedAt && (b.progress?.percent || 0) < 99).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
+  if (!shelves.some((s) => s.id === settings.shelf)) settings.shelf = recent ? shelfOf(recent) : shelves[0].id;
+  const due = words.filter((w) => isDue(w)).length;
+  const wrap = h("div", { class: "wrap" },
+    h("div", { class: "hero" },
+      h("div", {}, h("h1", { class: "slogan", lang: "tr" }, "Alman Liseliler için, ", h("span", { class: "marker" }, "Alman Liselilerden.")),
+        h("p", { class: "lede" }, "Read your school books and tap any word to see what it means.")),
+      importButton()),
+    recent || due ? h("div", { class: "now" },
+      recent ? h("a", { class: "now-card card", href: "#/read/" + encodeURIComponent(recent.id) }, cover(recent, "tiny"),
+        h("span", { class: "now-text" }, h("span", { class: "fine" }, "Continue reading"), h("strong", {}, recent.title),
+          h("span", { class: "bar" }, h("span", { style: { width: Math.round(recent.progress.percent) + "%" } }))), h("span", { class: "num" }, Math.round(recent.progress.percent) + "%")) : null,
+      due ? h("a", { class: "now-card card", href: "#/practice" }, h("span", { class: "due-count num" }, String(due)),
+        h("span", { class: "now-text" }, h("span", { class: "fine" }, "Flashcards"), h("strong", {}, due === 1 ? "word to practise" : "words to practise")), icon("next")) : null) : null);
 
-  const wrap = h("div", { class: "wrap" });
-  wrap.append(h("div", { class: "head-row" },
-    h("div", {}, h("h1", {}, "Library"), h("p", { class: "lede" }, "Tap any word or sentence while you read to see its translation.")),
-    h("div", { class: "row-actions" }, fileButton("Import book"), h("a", { class: "btn", href: "#/discover" }, "Find free books"))));
-
-  if (!books.length) {
-    wrap.append(h("section", { class: "empty card" },
-      h("h2", {}, "Start with a book"),
-      h("p", {}, "Import an EPUB, PDF or TXT file from your device, or pick a free classic from Project Gutenberg. Your books and word lists stay on this device."),
-      h("div", { class: "row-actions" },
-        fileButton("Import a file"),
-        h("button", { class: "btn", onclick: async () => {
-          const id = await saveNewBook(finalizeBook(structuredClone(SAMPLE_BOOK)), { source: "sample" });
-          location.hash = "#/read/" + id;
-        } }, "Try the sample story"),
-        h("a", { class: "btn ghost", href: "#/discover" }, "Browse Gutenberg")),
-      h("p", { class: "fine" }, "You can also drag files onto this page.")));
-  } else {
-    const grid = h("div", { class: "books" });
-    for (const b of books) grid.append(bookCard(b, wcount[b.id] || 0));
-    wrap.append(grid);
-  }
+  const tabs = h("div", { class: "grades", role: "tablist", "aria-label": "Grade" });
+  const panel = h("div", { id: "shelf", role: "tabpanel", class: "shelf" });
+  const draw = (focus) => {
+    tabs.replaceChildren(...shelves.map((s) => h("button", { role: "tab", id: "grade-" + s.id, "aria-controls": "shelf", "aria-selected": String(s.id === settings.shelf), tabindex: s.id === settings.shelf ? 0 : -1,
+      onclick: () => { settings.shelf = s.id; saveSettings(); draw(true); } }, s.name)));
+    panel.setAttribute("aria-labelledby", "grade-" + settings.shelf);
+    if (focus) { const t = tabs.querySelector('[aria-selected="true"]'); t.focus({ preventScroll: true }); t.scrollIntoView({ block: "nearest", inline: "center" }); }
+    panel.textContent = "";
+    const here = books.filter((b) => shelfOf(b) === settings.shelf);
+    const langs = ["de", "en", "tr", ...new Set(here.map((b) => b.lang).filter((l) => !["de", "en", "tr"].includes(l)))];
+    for (const lang of langs) {
+      const tiles = [];
+      for (const c of catalog.books.filter((x) => x.grade === settings.shelf && x.lang === lang)) {
+        const mine = here.filter((b) => b.catalogId === c.id);
+        if (mine.length) tiles.push(...mine.map((b) => ownTile(b, wcount[b.id] || 0)));
+        else tiles.push(schoolTile(c));
+      }
+      tiles.push(...here.filter((b) => !b.catalogId && b.lang === lang).sort((a, b) => b.addedAt - a.addedAt).map((b) => ownTile(b, wcount[b.id] || 0)));
+      if (tiles.length) panel.append(h("section", {}, h("h2", { class: "shelf-title" }, LANG_NAMES[lang] || lang), h("div", { class: "covers" }, tiles)));
+    }
+    if (!panel.children.length) {
+      panel.append(h("div", { class: "empty" }, h("h2", {}, "Your own books go here"), h("p", {}, "Anything you import that isn't on a school list shows up in this tab."),
+        h("div", { class: "row-actions" }, h("button", { class: "btn", onclick: async () => { location.hash = "#/read/" + await saveNewBook(finalizeBook(structuredClone(SAMPLE_BOOK)), { source: "sample" }); } }, "Try a short German story"), h("a", { class: "btn", href: "#/discover" }, "Find free classics"))));
+    } else if (settings.shelf !== "other") panel.append(h("p", { class: "fine" }, "Books with a dashed border need your own PDF, EPUB or TXT. Your file stays on this device."));
+  };
+  tabs.addEventListener("keydown", (e) => {
+    const i = shelves.findIndex((s) => s.id === settings.shelf), n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: shelves.length - 1 }[e.key];
+    if (n === undefined) return;
+    e.preventDefault(); settings.shelf = shelves[(n + shelves.length) % shelves.length].id; saveSettings(); draw(true);
+  });
+  wrap.append(tabs, panel, h("footer", { class: "site-foot" }, h("p", {}, "Unofficial student project"), h("p", {}, "Free, no ads, no tracking.")));
   view.append(wrap);
+  draw();
+  const sel = tabs.querySelector('[aria-selected="true"]');
+  tabs.scrollLeft = Math.max(0, sel.offsetLeft - 60);
 
   const onDrag = (e) => { e.preventDefault(); document.body.classList.add("dragging"); };
   const onLeave = (e) => { if (!e.relatedTarget) document.body.classList.remove("dragging"); };
@@ -243,41 +343,53 @@ async function renderLibrary() {
   };
 }
 
-function langPair(b) {
-  return `${(b.lang || "?").toUpperCase()} → ${settings.target.toUpperCase()}`;
+function cover(b, size = "", wanted = false) {
+  return h("span", { class: `cover ${size}` + (wanted ? " wanted" : ""), style: wanted ? null : { "--cover": hueFor(b.title) }, "aria-hidden": "true" },
+    size ? (b.title || "?").slice(0, 1) : [h("span", { class: "cover-title", lang: b.lang }, b.title), h("span", { class: "cover-author" }, b.author || "")]);
 }
-
-function bookCard(b, saved) {
+function schoolTile(c) {
+  const ready = !!c.bundled;
+  return h("div", { class: "tile-book" },
+    h("button", { class: "tile-main", "aria-label": ready ? `Read ${c.title} by ${c.author}` : `Add your copy of ${c.title} by ${c.author}`, onclick: () => (ready ? openBundled(c) : pickFiles(c.id)) },
+      cover(c, "", !ready), h("span", { class: "tile-state" }, ready ? "Ready to read" : h("span", { class: "add" }, icon("plus"), "Add your copy"))),
+    c.words ? h("a", { class: "tile-link", href: "#/class/" + c.id }, "Class words") : null);
+}
+function ownTile(b, saved) {
   const pct = Math.round(b.progress?.percent || 0);
-  const menu = h("div", { class: "card-menu", hidden: true });
-  const card = h("article", { class: "book card" },
-    h("a", { class: "book-link", href: "#/read/" + encodeURIComponent(b.id), "aria-label": `Open ${b.title}` }),
-    h("div", { class: "spine", style: { background: hueFor(b.title) } }, h("span", {}, (b.title || "?").slice(0, 1))),
-    h("div", { class: "book-body" },
-      h("h3", { class: "book-title" }, b.title),
-      b.author ? h("p", { class: "book-author" }, b.author) : null,
-      h("div", { class: "bar", role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": "Progress" }, h("span", { style: { width: pct + "%" } })),
-      h("p", { class: "book-meta" },
-        h("span", {}, pct >= 99 ? "Finished" : `${pct}% read`),
-        h("span", {}, fmtDuration(b.progress?.seconds)),
-        h("span", {}, `${saved} ${saved === 1 ? "word" : "words"}`),
-        h("span", { class: "chip" }, langPair(b)))),
-    h("button", { class: "icon-btn more", "aria-label": `Options for ${b.title}`, html: I.more, onclick: (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; } }),
-    menu);
-
-  const langSel = h("select", { "aria-label": "Book language" },
-    Object.entries(LANG_NAMES).map(([k, v]) => h("option", { value: k, selected: k === b.lang }, v)));
-  langSel.addEventListener("change", async () => { b.lang = langSel.value; await db.put("books", b); toast(`Language set to ${LANG_NAMES[b.lang]}`); route(); });
-  const del = h("button", { class: "btn danger small" }, "Delete book");
-  del.addEventListener("click", async () => {
-    if (del.dataset.confirm !== "1") { del.dataset.confirm = "1"; del.textContent = "Tap again to delete"; return; }
+  const state = pct >= 99 ? "Finished" : b.lastOpenedAt ? `${pct}% read` : "Ready to read";
+  return h("div", { class: "tile-book" },
+    h("a", { class: "tile-main", href: "#/read/" + encodeURIComponent(b.id), "aria-label": `Read ${b.title}. ${state}` }, cover(b),
+      h("span", { class: "bar" }, h("span", { style: { width: pct + "%" } })),
+      h("span", { class: "tile-state" }, state + (saved ? `, ${saved} ${saved === 1 ? "word" : "words"}` : ""))),
+    schoolBook(b.catalogId)?.words ? h("a", { class: "tile-link", href: "#/class/" + b.catalogId }, "Class words") : null,
+    h("button", { class: "icon-btn tile-more", "aria-label": `Options for ${b.title}`, html: I.more, onclick: () => bookOptions(b) }));
+}
+async function bookOptions(b) {
+  const which = h("select", {}, h("option", { value: "" }, "Not on a school list"),
+    catalog.grades.map((g) => h("optgroup", { label: g.name }, catalog.books.filter((c) => c.grade === g.id).map((c) => h("option", { value: c.id, selected: c.id === b.catalogId }, c.title)))));
+  const shelf = h("select", {}, shelves.map((s) => h("option", { value: s.id, selected: s.id === shelfOf(b) }, s.name)));
+  const lang = h("select", {}, Object.entries(LANG_NAMES).map(([k, v]) => h("option", { value: k, selected: k === b.lang }, v)));
+  const shelfField = h("label", { class: "field", hidden: !!b.catalogId }, h("span", {}, "Show in"), shelf);
+  which.addEventListener("change", () => { shelfField.hidden = !!which.value; });
+  const r = await dialog(b.title, h("div", { class: "fields" },
+    h("label", { class: "field" }, h("span", {}, "School book"), which), shelfField,
+    h("label", { class: "field" }, h("span", {}, "Language of the text"), lang)),
+  [{ label: "Delete", value: "delete", class: "ghost danger" }, { label: "Cancel" }, { label: "Save", value: "save", class: "primary" }]);
+  if (r === "save") {
+    const c = schoolBook(which.value);
+    if (c && c.id !== b.catalogId) { b.title = c.title; b.author = c.author; }
+    b.catalogId = c?.id || null; b.shelf = c ? null : shelf.value; b.lang = lang.value;
+    await db.put("books", b);
+    settings.shelf = shelfOf(b); saveSettings();
+    route();
+  } else if (r === "delete") {
+    const ok = await dialog("Delete this book?", h("p", {}, `“${b.title}” and your place in it will be removed from this device. Saved words stay.`), [{ label: "Cancel" }, { label: "Delete book", value: "yes", class: "primary danger-fill" }]);
+    if (ok !== "yes") return;
     await db.del("books", b.id);
     await db.del("content", b.id);
-    toast(`Deleted “${b.title}”. Saved words were kept.`);
+    toast(`Deleted “${b.title}”.`);
     route();
-  });
-  menu.append(h("label", { class: "field" }, h("span", {}, "Book language"), langSel), del);
-  return card;
+  }
 }
 
 // ---------------------------------------------------------------- reader
@@ -307,13 +419,16 @@ async function renderReader(id) {
     modeBtn.setAttribute("aria-pressed", settings.tapMode === "sentence" ? "true" : "false");
     toast(settings.tapMode === "sentence" ? "Tap a sentence to translate it" : "Tap a word to look it up");
   });
-  const typeBtn = h("button", { class: "icon-btn", "aria-label": "Text size", html: I.type });
-  const typePanel = h("div", { class: "type-panel card", hidden: true },
-    h("label", { class: "field" }, h("span", {}, "Text size"),
-      h("input", { type: "range", min: 15, max: 28, step: 1, value: String(settings.fontSize), oninput: (e) => { settings.fontSize = +e.target.value; saveSettings(); } })),
+  const typeBtn = h("button", { class: "icon-btn", "aria-label": "Theme and text size", html: I.type });
+  const typePanel = h("div", { class: "type-panel card", hidden: true }, themePicker(), sizeSlider(),
     h("label", { class: "field" }, h("span", {}, "Line spacing"),
       h("input", { type: "range", min: 1.4, max: 2.1, step: 0.05, value: String(settings.lineHeight), oninput: (e) => { settings.lineHeight = +e.target.value; saveSettings(); } })));
   typeBtn.addEventListener("click", () => { typePanel.hidden = !typePanel.hidden; });
+  const targetBtn = h("button", { class: "btn small", title: "Switch the translation language" });
+  const drawTarget = () => { targetBtn.textContent = "→ " + settings.target.toUpperCase(); targetBtn.setAttribute("aria-label", `Translate into ${LANG_NAMES[settings.target]}. Tap to switch.`); };
+  targetBtn.addEventListener("click", () => { settings.target = settings.target === "tr" ? "en" : "tr"; saveSettings(); drawTarget(); closeSheet(); toast(`Translating into ${LANG_NAMES[settings.target]}`); });
+  drawTarget();
+  const wordsLink = schoolBook(book.catalogId)?.words ? h("a", { class: "icon-btn", href: "#/class/" + book.catalogId, "aria-label": "Class words for this book", html: I.toc }) : null;
 
   const pctEl = h("span", { class: "pct" }, "0%");
   const article = h("article", { class: "page", lang: book.lang, id: "page" });
@@ -326,7 +441,7 @@ async function renderReader(id) {
     h("header", { class: "rbar" },
       h("a", { class: "icon-btn", href: "#/library", "aria-label": "Back to library", html: I.back }),
       h("div", { class: "rtitle" }, h("strong", {}, book.title), tocSel),
-      modeBtn, typeBtn, pctEl),
+      targetBtn, modeBtn, wordsLink, typeBtn, pctEl),
     typePanel,
     article,
     h("nav", { class: "secnav", "aria-label": "Chapters" }, prevBtn, h("div", { class: "bar thin" }, barFill), nextBtn),
@@ -345,7 +460,7 @@ async function renderReader(id) {
   showSection(startSec, startBlock);
 
   // interactions
-  article.addEventListener("click", onTextClick);
+  article.addEventListener("click", (e) => { typePanel.hidden = true; onTextClick(e); });
   const onScroll = () => { R.lastActivity = Date.now(); scheduleProgress(); };
   const onAct = () => { R.lastActivity = Date.now(); };
   const onSel = () => {
@@ -560,7 +675,7 @@ function onTextClick(e) {
   if (!rangeContains(r, e.clientX, e.clientY)) { closeSheet(); return; }
   const anchorRect = r.getBoundingClientRect();
   highlightRange(r);
-  openWord(w.word, sentence.text, anchorRect);
+  openWord(w.word, sentence.text, anchorRect, w.start - sentence.start);
 }
 
 // ---------------------------------------------------------------- lookup sheet
@@ -589,12 +704,11 @@ function placeSheet(rect) {
   sheet.style.top = Math.max(8, top) + "px";
 }
 function errorText(e) {
-  if (e instanceof QuotaError) return "Today's free online translations are used up. Add your email in Settings to raise the daily limit, or use Chrome on a computer for unlimited on-device translation.";
-  if (!navigator.onLine) return "You're offline. Translations need the internet unless your browser can translate on the device.";
+  if (e instanceof QuotaError) return "Today's free online translations are used up. Download the on-device translator in Settings to keep going.";
   return e.message || "Couldn't translate this right now.";
 }
 function engineNote(engine) {
-  return engine === "device" ? "Translated on your device" : engine === "online" ? "Translated by MyMemory" : "";
+  return engine === "device" ? "Translated on your device" : engine === "online" ? "Translated online by MyMemory" : "";
 }
 
 function sheetFrame(titleNode, onSpeak) {
@@ -646,97 +760,145 @@ async function saveControls(getEntry) {
   return h("div", { class: "save-row" }, btn, sel);
 }
 
-async function openWord(word, sentence, rect) {
+const GENDER = { m: "der", f: "die", n: "das" };
+const plainKey = (s) => s.toLowerCase().replace(/^sich /, "");
+async function classHit(...forms) {
+  const list = await classList(R?.book.catalogId);
+  if (!list) return null;
+  const keys = new Set(forms.filter(Boolean).map(plainKey));
+  return list.words.find((x) => keys.has(plainKey(x.w))) || null;
+}
+function whyText(r) {
+  if (r.kind === "separable") return `Separable verb: “${r.parts[0]} … ${r.parts[1]}” belongs together.`;
+  if (r.kind === "compound") return `Put together from ${r.parts.map((p) => p.lemma).join(" + ")}.`;
+  if (r.kind === "suffix") return "Base form worked out from the word's endings.";
+  if (r.kind === "old") return "Older spelling or form.";
+  return "";
+}
+
+async function openWord(word, sentence, rect, at = null) {
   const token = ++lookupToken;
   const src = R.book.lang, tgt = settings.target;
+  const full = sentence;
+  sentence = sentence.replace(/^[–—-]\s*/, "");
   const entry = {
-    key: word.toLowerCase(), word, lemma: "", pos: "", tr: "", def: "", sentence, sentenceTr: "",
+    key: word.toLowerCase(), word, lemma: "", pos: "", tr: "", def: "", sentence, sentenceTr: "", uncertain: false,
     bookId: R.book.id, bookTitle: R.book.title, lang: src, target: tgt,
   };
-  const body = sheetFrame(h("div", { class: "sheet-title" }, h("span", { class: "w" }, word), h("span", { class: "pos" })), () => speak(word, src));
-  const lemmaEl = h("p", { class: "lemma", hidden: true });
+  const posEl = h("span", { class: "pos" });
+  const body = sheetFrame(h("div", { class: "sheet-title" }, h("span", { class: "w", lang: src }, word), posEl), () => speak(word, src));
   const mainEl = h("div", { class: "meaning" }, h("p", { class: "loading" }, "Looking up…"));
   const extraEl = h("div", { class: "extra" });
-  const ctxTr = h("p", { class: "ctx-tr" }, src === tgt ? "" : "Translating the sentence…");
-  const ctx = h("div", { class: "ctx" }, h("p", { class: "label" }, "In this sentence"), h("p", { class: "ctx-src", lang: src }, sentence), src === tgt ? null : ctxTr);
+  const ctxTr = h("div", { class: "ctx-tr" });
   const note = h("p", { class: "source-note" });
-  body.append(lemmaEl, mainEl, extraEl, ctx, await saveControls(() => entry), note);
-  placeSheet(rect);
   const notes = new Set();
-  const addNote = (t) => { if (t) { notes.add(t); note.textContent = [...notes].join(" · "); } };
-
-  // meaning: Wiktionary (base form, part of speech, definitions in English)
-  const dictP = lookupWord(word, src).catch(() => null);
-
-  // sentence in context (automatic, or on request to save the free online allowance)
-  if (src !== tgt) {
-    const runCtx = () => {
-      ctxTr.textContent = "Translating the sentence…";
-      translate(sentence, src, tgt, settings).then((r) => {
-        if (token !== lookupToken) return;
-        ctxTr.textContent = r.text;
-        entry.sentenceTr = r.text;
-        addNote(engineNote(r.engine));
-        placeSheet(rect);
-      }).catch((e) => { if (token === lookupToken) { ctxTr.textContent = errorText(e); ctxTr.classList.add("err"); } });
-    };
-    if (settings.autoSentence) runCtx();
-    else { ctxTr.textContent = ""; ctxTr.append(h("button", { class: "btn small ctx-btn", onclick: runCtx }, "Translate sentence")); }
-  }
-
-  const dict = await dictP;
+  const addNote = (t) => { if (t) { notes.add(t); note.textContent = [...notes].join(". "); } };
+  body.append(mainEl, extraEl, await saveControls(() => entry),
+    h("div", { class: "ctx" }, h("p", { class: "ctx-src", lang: src }, sentence), src === tgt ? null : ctxTr), note);
   if (token !== lookupToken) return;
-  const posEl = sheet.querySelector(".pos");
-  if (dict) {
-    addNote("Meanings from Wiktionary (CC BY-SA)");
-    const lemma = dict.lemma;
-    entry.lemma = lemma !== word ? lemma : "";
-    const firstPos = (dict.lemmaEntries[0] || dict.entries[0] || {}).pos || "";
-    entry.pos = firstPos;
-    posEl.textContent = firstPos.toLowerCase();
-    if (lemma && lemma.toLowerCase() !== word.toLowerCase()) {
-      lemmaEl.hidden = false;
-      lemmaEl.textContent = "";
-      lemmaEl.append("Base form: ", h("b", { lang: src }, lemma));
-    }
-    const formLine = dict.entries.find((e) => e.formOf)?.defs[0];
-    const senses = dict.lemmaEntries.length ? dict.lemmaEntries : dict.entries.filter((e) => !e.formOf);
-    const english = senses.flatMap((e) => e.defs.map((d) => ({ pos: e.pos, d }))).slice(0, 4);
-    entry.def = english.slice(0, 2).map((x) => x.d).join("; ");
-    if (tgt === "en" || src === tgt) {
-      mainEl.textContent = "";
-      if (english.length) {
-        mainEl.append(h("ol", { class: "senses" }, english.map((x) => h("li", {}, x.d))));
-        entry.tr = english[0].d;
-      } else if (formLine) {
-        mainEl.append(h("p", {}, formLine));
-        entry.tr = formLine;
-      }
-      if (formLine && english.length) extraEl.append(h("p", { class: "fine" }, formLine));
-    }
+  placeSheet(rect);
+
+  if (src !== tgt) {
+    const show = () => translateInto(ctxTr, sentence, src, tgt, token, (r) => { entry.sentenceTr = r.text; addNote(engineNote(r.engine)); }, () => placeSheet(rect));
+    if (settings.autoSentence) show();
+    else ctxTr.append(h("button", { class: "btn small ctx-btn", onclick: show }, "Translate sentence"));
   }
 
-  // main translation for Turkish (or anything Wiktionary didn't cover)
-  if (tgt !== "en" && src !== tgt || !dict || !entry.tr) {
-    const base = entry.lemma || word;
-    try {
-      const r = await translate(base, src, tgt, settings);
-      if (token !== lookupToken) return;
-      mainEl.textContent = "";
-      mainEl.append(h("p", { class: "main-tr" }, r.text));
-      entry.tr = r.text;
-      addNote(engineNote(r.engine));
-      if (dict && entry.def && tgt !== "en") extraEl.append(h("p", { class: "fine" }, "English: " + entry.def));
-    } catch (e) {
-      if (token !== lookupToken) return;
-      if (!entry.tr) { mainEl.textContent = ""; mainEl.append(h("p", { class: "err" }, errorText(e))); }
+  const offline = ["de", "en", "tr"].includes(src);
+  let found = null, failed = null;
+  try {
+    if (src === "de" || src === "tr") found = await lookup(word, src, full, at);
+    else if (!(src === "en" && tgt === "tr")) {
+      const d = await lookupWord(word, src);
+      if (d) { const list = d.lemmaEntries.length ? d.lemmaEntries : d.entries; found = { lemma: d.lemma, entries: list.map((e) => ({ word: d.lemma, pos: e.pos.toLowerCase(), gender: "", defs: e.defs })), kind: "exact", uncertain: false, others: [] }; }
     }
+  } catch (e) { failed = e; }
+  let turkish = [];
+  if (tgt === "tr" && (src === "de" || src === "en")) {
+    try { turkish = await toTurkish(found?.lemma || word, src); } catch (e) { failed = e; }
   }
+  if (token !== lookupToken) return;
+  const inClass = await classHit(word, found?.lemma, ...(src === "en" ? englishStems(word) : []));
+  if (token !== lookupToken) return;
+
+  mainEl.textContent = "";
+  let guessed = !!found?.uncertain;
+  if (found) {
+    const first = found.entries[0];
+    posEl.textContent = found.kind === "compound" ? "noun" : first.pos;
+    entry.pos = posEl.textContent;
+    const article = src === "de" && first.pos === "noun" ? GENDER[first.gender] : "";
+    if (found.lemma !== word || article) mainEl.append(h("p", { class: "lemma" }, "Base form: ", h("b", { lang: src }, (article ? article + " " : "") + found.lemma)));
+    entry.lemma = (article ? article + " " : "") + found.lemma;
+    if (entry.lemma === word) entry.lemma = "";
+  }
+  if (inClass) {
+    const t = tgt === "tr" ? inClass.tr : inClass.en;
+    mainEl.append(h("p", { class: "main-tr" }, t), h("p", { class: "tag-class" }, "On your class list"));
+    entry.tr = t; guessed = false;
+    if (!entry.pos) posEl.textContent = entry.pos = inClass.pos;
+  }
+  const defs = !found ? [] : found.kind === "compound"
+    ? found.parts.map((p) => `${p.lemma}: ${p.entries[0].defs[0]}`)
+    : found.entries.flatMap((e, i) => e.defs.slice(0, i ? 2 : 3)).slice(0, 5);
+  if (defs.length) entry.def = defs.slice(0, 2).join("; ");
+  if (!entry.tr && turkish.length) { entry.tr = turkish.slice(0, 3).join(", "); mainEl.append(h("p", { class: "main-tr", lang: "tr" }, entry.tr)); }
+  if (defs.length && (tgt === "en" || src === tgt)) {
+    if (!entry.tr) entry.tr = found.kind === "compound" ? defs.join(" + ") : defs[0];
+    mainEl.append(h("ol", { class: "senses" }, defs.map((d) => h("li", {}, d))));
+  }
+  // No Turkish entry: translate the word itself when a translator is ready.
+  if (!entry.tr && src !== tgt) {
+    const base = found?.lemma || word;
+    let r = null, err = null;
+    try { r = await translate(base, src, tgt, settings); } catch (e) { err = e; }
+    if (token !== lookupToken) return;
+    if (r) { entry.tr = r.text; guessed = true; mainEl.append(h("p", { class: "main-tr", lang: tgt }, r.text)); addNote(engineNote(r.engine)); }
+    else if (defs.length) entry.tr = defs[0];
+    else if (failed && !navigator.onLine) mainEl.append(h("p", { class: "err" }, "This part of the dictionary isn't on your device yet. Connect once, or download everything in Settings."));
+    else mainEl.append(h("p", {}, "Not in the dictionary. It may be a name."), err instanceof NeedsDownload ? h("p", { class: "fine" }, "Translating the whole sentence can help.") : null);
+  } else if (!entry.tr && !defs.length) mainEl.append(h("p", {}, failed ? "The dictionary couldn't be reached." : "Not in the dictionary. It may be a name."));
+  if (defs.length && tgt !== "en" && src !== tgt) extraEl.append(h("p", { class: "fine" }, h("b", {}, "English: "), entry.def));
+
+  entry.uncertain = guessed;
+  if (found && whyText(found)) extraEl.append(h("p", { class: "fine" }, whyText(found)));
+  if (guessed) mainEl.prepend(h("p", { class: "unsure" }, "Best guess, check it against the sentence"));
+  if (found?.others.length) {
+    extraEl.append(h("div", { class: "others" }, h("span", { class: "fine" }, "Could also be"), found.others.map((o) => h("details", {}, h("summary", { lang: src }, o.lemma), h("p", {}, o.entries[0].defs.slice(0, 2).join("; "))))));
+  }
+  if (found) addNote("Dictionary: Wiktionary" + (turkish.length ? " and FreeDict" : ""));
+  else if (turkish.length) addNote("Dictionary: FreeDict");
+  if (!offline) addNote("Looked up online");
   placeSheet(rect);
 }
 
+/** Puts a translation into `box`, or offers the download that makes it possible. */
+async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts = {}) {
+  box.textContent = "";
+  box.append(h("p", { class: "loading" }, opts.download ? "Downloading the translator, then translating…" : "Translating…"));
+  try {
+    const r = await translate(text, src, tgt, settings, opts);
+    if (token !== lookupToken) return;
+    box.textContent = "";
+    box.append(h("p", { lang: tgt }, r.text));
+    if (r.uncertain) box.append(h("p", { class: "unsure" }, "Translated through English, so details can be wrong"));
+    onDone(r);
+  } catch (e) {
+    if (token !== lookupToken) return;
+    box.textContent = "";
+    const again = (o) => () => translateInto(box, text, src, tgt, token, onDone, onLayout, o);
+    const online = h("button", { class: "btn small ghost", onclick: again({ online: true }) }, "Translate online once");
+    if (e instanceof NeedsDownload) {
+      box.append(h("p", { class: "fine" }, `Sentences are translated on your device after one download of about ${e.mb} MB. Use Wi-Fi if you can.`),
+        h("div", { class: "row-actions" }, h("button", { class: "btn small primary", onclick: again({ download: true }) }, "Download"), online),
+        h("p", { class: "fine" }, "Online sends this sentence to MyMemory."));
+    } else box.append(h("p", { class: "err" }, errorText(e)), opts.online || !navigator.onLine ? null : online);
+  }
+  onLayout();
+}
+
 async function openSentence(text, range) {
-  return openText(text, range, "Sentence");
+  return openText(text.replace(/^[–—-]\s*/, ""), range, "Sentence");
 }
 async function openPhrase(text, range) {
   if (text.length > 1200) text = text.slice(0, 1200);
@@ -748,25 +910,15 @@ async function openText(text, range, label) {
   const token = ++lookupToken;
   const src = R.book.lang, tgt = settings.target;
   const rect = range ? range.getBoundingClientRect() : null;
-  const entry = { key: text.toLowerCase(), word: text, lemma: "", pos: label.toLowerCase(), tr: "", def: "", sentence: text, sentenceTr: "", bookId: R.book.id, bookTitle: R.book.title, lang: src, target: tgt };
+  const entry = { key: text.toLowerCase(), word: text, lemma: "", pos: label.toLowerCase(), tr: "", def: "", sentence: text, sentenceTr: "", uncertain: false, bookId: R.book.id, bookTitle: R.book.title, lang: src, target: tgt };
   const body = sheetFrame(h("div", { class: "sheet-title" }, h("span", { class: "label" }, label)), () => speak(text, src));
-  const out = h("p", { class: "main-tr" }, src === tgt ? "" : "Translating…");
+  const out = h("div", { class: "main-tr" });
   const note = h("p", { class: "source-note" });
-  body.append(h("p", { class: "ctx-src big", lang: src }, text), out, await saveControls(() => entry), note);
+  body.append(h("p", { class: "ctx-src big", lang: src }, text), src === tgt ? h("p", { class: "fine" }, `This book is already in ${LANG_NAMES[tgt]}. You can change the translation language in Settings.`) : out, await saveControls(() => entry), note);
+  if (token !== lookupToken) return;
   placeSheet(rect);
   if (src === tgt) return;
-  try {
-    const r = await translate(text, src, tgt, settings);
-    if (token !== lookupToken) return;
-    out.textContent = r.text;
-    entry.tr = entry.sentenceTr = r.text;
-    note.textContent = engineNote(r.engine);
-  } catch (e) {
-    if (token !== lookupToken) return;
-    out.textContent = errorText(e);
-    out.classList.add("err");
-  }
-  placeSheet(rect);
+  await translateInto(out, text, src, tgt, token, (r) => { entry.tr = entry.sentenceTr = r.text; entry.uncertain = !!r.uncertain; note.textContent = engineNote(r.engine); }, () => placeSheet(rect));
 }
 
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.hidden) closeSheet(); });
@@ -846,6 +998,7 @@ async function renderWords() {
           h("button", { class: "icon-btn", "aria-label": "Read aloud", html: I.speak, onclick: () => speak(w.word, w.lang) }),
           del),
         w.tr ? h("p", { class: "tr", lang: w.target }, w.tr) : null,
+        w.uncertain ? h("p", { class: "unsure" }, "Best guess") : null,
         w.sentence && w.sentence !== w.word ? h("p", { class: "sent", lang: w.lang }, w.sentence) : null,
         w.sentenceTr && w.sentenceTr !== w.tr ? h("p", { class: "sent-tr", lang: w.target }, w.sentenceTr) : null,
         h("div", { class: "wmeta" }, h("span", {}, titles[w.bookId] || w.bookTitle || ""), h("span", {}, new Date(w.addedAt).toLocaleDateString()), move)));
@@ -854,11 +1007,16 @@ async function renderWords() {
   search.addEventListener("input", () => { wordsState.q = search.value; draw(); });
   bookSel.addEventListener("change", () => { wordsState.book = bookSel.value; draw(); });
 
+  const inList = all.filter((w) => wordsState.list === "All" || w.list === wordsState.list);
+  const dueNow = queue(inList).length;
+  const practise = h("a", { class: "btn primary", href: "#/practice" + (wordsState.list === "All" ? "" : "/" + encodeURIComponent(wordsState.list)) }, dueNow ? `Practise ${dueNow}` : "Practise");
+  const withLists = catalog.books.filter((c) => c.words);
   const exportBtn = h("button", { class: "btn" }, "Export CSV");
   exportBtn.addEventListener("click", () => {
     const items = filtered();
     if (!items.length) { toast("Nothing to export yet"); return; }
-    const q = (s) => `"${String(s || "").replace(/"/g, '""')}"`;
+    // A leading = + - @ would run as a formula in Excel, so it gets an apostrophe.
+    const q = (s) => `"${String(s || "").replace(/^[=+\-@\t]/, "'$&").replace(/"/g, '""')}"`;
     const rows = [["Word", "Base form", "Translation", "Sentence", "Sentence translation", "Book", "List", "Added"].map(q).join(",")];
     items.forEach((w) => rows.push([w.word, w.lemma, w.tr, w.sentence, w.sentenceTr, titles[w.bookId] || w.bookTitle, w.list, new Date(w.addedAt).toISOString().slice(0, 10)].map(q).join(",")));
     download(`leselupe-${wordsState.list === "All" ? "words" : wordsState.list.replace(/\W+/g, "-")}.csv`, "﻿" + rows.join("\n"), "text/csv;charset=utf-8");
@@ -875,13 +1033,96 @@ async function renderWords() {
     : null;
 
   wrap.append(
-    h("div", { class: "head-row" }, h("div", {}, h("h1", {}, "Word lists"), h("p", { class: "lede" }, "Everything you saved while reading, with the sentence it came from.")),
-      h("div", { class: "row-actions" }, exportBtn, deleteList)),
+    h("div", { class: "head-row" }, h("div", {}, h("h1", {}, "Words"), h("p", { class: "lede" }, "Everything you saved, with the sentence it came from.")),
+      h("div", { class: "row-actions" }, practise, exportBtn, deleteList)),
+    withLists.length ? h("section", { class: "class-row" }, h("h2", { class: "shelf-title" }, "Class word lists"), h("div", { class: "class-links" }, withLists.map((c) =>
+      h("a", { class: "class-link card", href: "#/class/" + c.id }, cover(c, "tiny"), h("span", {}, h("strong", { lang: c.lang }, c.title), h("span", { class: "fine" }, shelves.find((s) => s.id === c.grade)?.name || "")))))) : null,
+    h("h2", { class: "shelf-title" }, "Your words"),
     chips,
     h("div", { class: "filters" }, search, bookSel, countEl),
     listEl);
   view.append(wrap);
   draw();
+}
+
+// ---------------------------------------------------------------- class word lists
+async function renderClass(id) {
+  const c = schoolBook(id), list = await classList(id);
+  if (!list) { view.append(h("div", { class: "wrap" }, h("p", { class: "error" }, "This word list couldn't be loaded."))); return; }
+  const listName = `${c.title} (class)`, all = await db.getAll("words");
+  const have = new Set(all.filter((w) => w.list === listName).map((w) => w.key));
+  const make = (x) => ({ id: db.uid(), key: x.w.toLowerCase(), word: x.w, lemma: "", pos: x.pos, tr: settings.target === "tr" ? x.tr : x.en, def: "", sentence: "", sentenceTr: "", uncertain: false, bookId: "class-" + id, bookTitle: c.title, lang: list.lang, target: settings.target, list: listName, addedAt: Date.now() });
+  const add = async (items) => { await db.put("lists", { name: listName, createdAt: Date.now() }); await db.putMany("words", items.map(make)); };
+  const missing = () => list.words.filter((x) => !have.has(x.w.toLowerCase()));
+  const addAll = h("button", { class: "btn primary" });
+  const label = () => { const n = missing().length; addAll.textContent = n ? `Add ${n} words to my flashcards` : "All added"; addAll.disabled = !n; };
+  const rows = h("ul", { class: "classlist" });
+  const draw = () => {
+    label();
+    rows.replaceChildren(...list.words.map((x) => {
+      const on = have.has(x.w.toLowerCase());
+      return h("li", {}, h("div", { class: "cw" }, h("b", { lang: list.lang }, x.w), h("span", { class: "pos" }, x.pos)),
+        h("div", { class: "ct" }, h("span", { lang: "en" }, x.en), h("span", { lang: "tr" }, x.tr)),
+        h("button", { class: "icon-btn" + (on ? " on" : ""), disabled: on, "aria-label": on ? `${x.w} is saved` : `Save ${x.w}`, html: I.star, onclick: async () => { await add([x]); have.add(x.w.toLowerCase()); draw(); } }));
+    }));
+  };
+  addAll.addEventListener("click", async () => { const m = missing(); await add(m); m.forEach((x) => have.add(x.w.toLowerCase())); toast(`${m.length} words added. Practise them under Words.`); draw(); });
+  view.append(h("div", { class: "wrap" },
+    h("a", { class: "backlink", href: "#/words" }, icon("back"), "Words"),
+    h("div", { class: "head-row" }, h("div", {}, h("h1", { lang: c.lang }, c.title), h("p", { class: "lede" }, `${list.words.length} words for this book. This is a first draft that no teacher has checked yet.`)), addAll), rows));
+  draw();
+}
+
+// ---------------------------------------------------------------- flashcards
+async function renderPractice(listName) {
+  const all = await db.getAll("words");
+  const pool = all.filter((w) => !listName || w.list === listName);
+  const cards = queue(pool);
+  const total = cards.length;
+  let done = 0, again = 0;
+  const wrap = h("div", { class: "wrap practice" });
+  view.append(wrap);
+  const finish = () => {
+    wrap.textContent = "";
+    const next = pool.filter((w) => w.srs && w.tr && w.srs.due > Date.now()).sort((a, b) => a.srs.due - b.srs.due)[0];
+    const more = queue(pool).length;
+    const when = next ? daysUntil(next.srs.due) : 0;
+    wrap.append(h("div", { class: "empty" },
+      h("h1", {}, total ? "Done for now" : pool.length ? "Nothing to practise today" : "No flashcards yet"),
+      h("p", { class: "lede" }, total ? `You went through ${total} ${total === 1 ? "card" : "cards"}${again ? ` and repeated ${again}` : ""}.` : pool.length ? "Your words are all up to date." : "Save words while you read, or add a class list."),
+      next ? h("p", { class: "fine" }, `Next cards ${when <= 1 ? "tomorrow" : `in ${when} days`}.`) : null,
+      h("div", { class: "row-actions" }, more ? h("button", { class: "btn primary", onclick: route }, `Practise ${more} more`) : null, h("a", { class: "btn" + (more ? "" : " primary"), href: "#/words" }, "Back to words"))));
+  };
+  const step = () => {
+    const w = cards[0];
+    if (!w) { finish(); return; }
+    wrap.textContent = "";
+    const back = h("div", { class: "fc-back", hidden: true },
+      h("p", { class: "fc-tr", lang: w.target }, w.tr),
+      w.lemma ? h("p", { class: "fine" }, "Base form: ", h("b", { lang: w.lang }, w.lemma)) : null,
+      w.uncertain ? h("p", { class: "unsure" }, "Saved as a best guess") : null,
+      w.sentenceTr && w.sentenceTr !== w.tr ? h("p", { class: "fine", lang: w.target }, w.sentenceTr) : null);
+    const show = h("button", { class: "btn primary big", onclick: () => reveal() }, "Show answer");
+    const grade = async (g) => {
+      w.srs = schedule(w.srs, g);
+      await db.put("words", w);
+      cards.shift();
+      if (g === "again") { again++; cards.splice(Math.min(3, cards.length), 0, w); } else done++;
+      step();
+    };
+    const preview = (g) => { const n = schedule(w.srs, g).ivl; return n === 1 ? "tomorrow" : `in ${n} days`; };
+    const g = (v, label, sub) => h("button", { class: "btn grade " + v, onclick: () => grade(v) }, h("span", {}, label), h("small", {}, sub));
+    const grades = h("div", { class: "grades-row", hidden: true }, g("again", "Again", "soon"), g("good", "Knew it", preview("good")), g("easy", "Easy", preview("easy")));
+    const reveal = () => { back.hidden = false; show.hidden = true; grades.hidden = false; grades.children[1].focus({ preventScroll: true }); };
+    wrap.append(
+      h("div", { class: "fc-top" }, h("a", { class: "icon-btn", href: "#/words", "aria-label": "Stop practising", html: I.close }), h("div", { class: "bar", role: "progressbar", "aria-label": "Cards done", "aria-valuemin": 0, "aria-valuemax": total, "aria-valuenow": done }, h("span", { style: { width: (done / total) * 100 + "%" } })), h("span", { class: "num fine" }, `${done} of ${total}`)),
+      h("div", { class: "flashcard card" },
+        h("div", { class: "fc-front" }, h("p", { class: "fc-word" + (w.word.length > 40 ? " long" : ""), lang: w.lang }, w.word), h("button", { class: "icon-btn", "aria-label": "Read aloud", html: I.speak, onclick: () => speak(w.word, w.lang) })),
+        w.sentence && w.sentence !== w.word ? h("p", { class: "fc-sent", lang: w.lang }, w.sentence) : null, back),
+      show, grades);
+    show.focus({ preventScroll: true });
+  };
+  step();
 }
 
 // ---------------------------------------------------------------- stats
@@ -957,7 +1198,7 @@ async function renderDiscover() {
   const chipRow = h("div", { class: "chips" }, h("span", { class: "fine" }, "Try:"), suggestions.map((s) => h("button", { class: "chip-btn", type: "button", onclick: () => { q.value = s; lang.value = "de"; run(s, "de"); } }, s)));
 
   wrap.append(
-    h("div", { class: "head-row" }, h("div", {}, h("h1", {}, "Free books"), h("p", { class: "lede" }, "Public-domain classics from Project Gutenberg. Add one and start reading."))),
+    h("div", { class: "head-row" }, h("div", {}, h("h1", {}, "Free books"), h("p", { class: "lede" }, "Public-domain classics from Project Gutenberg. They go into the Other tab, or to a grade if they're on a school list."))),
     form, chipRow, results,
     h("p", { class: "fine" }, "Project Gutenberg books are free and public domain in the USA. Check the rules in your country before downloading."));
   view.append(wrap);
@@ -996,7 +1237,7 @@ async function renderDiscover() {
           raw.author = raw.author || authors;
           raw.lang = raw.lang || (it.languages || [])[0];
           const book = finalizeBook(raw);
-          const id = await saveNewBook(book, { source: "gutenberg", gutenbergId: it.id });
+          const id = await saveNewBook(book, { source: "gutenberg", gutenbergId: it.id, catalogId: undefined });
           status.textContent = "";
           status.append("Added. ", h("a", { href: "#/read/" + encodeURIComponent(id) }, "Start reading"));
           add.textContent = "Added";
@@ -1029,91 +1270,108 @@ async function renderSettings() {
   const wrap = h("div", { class: "wrap narrow" });
   const radio = (name, value, label, current, onchange) =>
     h("label", { class: "radio" }, h("input", { type: "radio", name, value, checked: current === value, onchange }), h("span", {}, label));
+  const check = (label, on, onchange) => h("label", { class: "check" }, h("input", { type: "checkbox", checked: on, onchange: (e) => onchange(e.target.checked) }), h("span", {}, label));
 
   const targetGroup = h("fieldset", { class: "card pad" }, h("legend", {}, "Translate into"),
     h("div", { class: "radios" },
-      radio("target", "en", "English", settings.target, () => { settings.target = "en"; saveSettings(); toast("Translating into English"); }),
-      radio("target", "tr", "Türkçe (Turkish)", settings.target, () => { settings.target = "tr"; saveSettings(); toast("Türkçeye çevriliyor"); })),
-    h("p", { class: "fine" }, "In English, words get dictionary meanings from Wiktionary. In Turkish, words and sentences are machine-translated, with the English meaning shown underneath."));
+      radio("target", "en", "English", settings.target, () => { settings.target = "en"; saveSettings(); route(); }),
+      radio("target", "tr", "Türkçe", settings.target, () => { settings.target = "tr"; saveSettings(); route(); })),
+    check("Translate the whole sentence when I tap a word", !!settings.autoSentence, (v) => { settings.autoSentence = v; saveSettings(); }));
 
-  const devStatus = h("span", { class: "chip" }, "Checking…");
-  onDeviceStatus("de", settings.target).then((s) => {
-    devStatus.textContent = s === "missing" ? "Not in this browser" : s === "unavailable" ? "Not available for this language" : s === "unresponsive" ? "Not responding in this browser" : s === "available" ? "Ready" : "Available (downloads once, then works offline)";
-  });
+  // ---- offline downloads
+  const dl = (title, about, have, run) => {
+    const state = h("span", { class: "chip" }), btn = h("button", { class: "btn small" }, "Download");
+    const set = (ok) => { state.textContent = ok ? "On this device" : "Not downloaded"; state.classList.toggle("ok", ok); btn.hidden = ok; };
+    have().then(set).catch(() => set(false));
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try { await run((t) => { state.textContent = t; }); requestPersist(); set(true); } catch (e) { console.error(e); set(false); toast("The download stopped. Check your connection and try again.", "error"); }
+      btn.disabled = false;
+    });
+    return h("div", { class: "dl" }, h("div", {}, h("b", {}, title), h("p", { class: "fine" }, about)), h("div", { class: "dl-side" }, state, btn));
+  };
+  const pairs = settings.target === "tr" ? [["de", "tr", "German to Turkish", 40], ["en", "tr", "English to Turkish", 15]] : [["de", "en", "German to English", 25], ["tr", "en", "Turkish to English", 15]];
+  const offline = h("fieldset", { class: "card pad" }, h("legend", {}, "Offline"),
+    h("p", { class: "fine" }, "Everything here runs on your device. Nothing you read is sent anywhere."),
+    dl("Dictionary", "Word meanings for German, Turkish and English. About 11 MB to download.", async () => (await storedShare()) >= 1, (say) => downloadAll((n, t) => say(`${Math.round((n / t) * 100)}%`))),
+    pairs.map(([a, b, name, mb]) => dl(`${name} sentences`, `About ${mb} MB to download.`, async () => (await engine.missingMB(a, b)) === 0, async (say) => { say("Downloading…"); await engine.prepare(a, b); })));
+
   const used = await onlineCharsToday();
   const limit = settings.email ? 50000 : 5000;
-  const email = h("input", { type: "email", placeholder: "you@example.com", value: settings.email, "aria-label": "Email for MyMemory" });
-  email.addEventListener("change", () => { settings.email = email.value.trim(); saveSettings(); toast(settings.email ? "Daily limit raised to 50,000 characters" : "Email removed"); route(); });
-  const engineGroup = h("fieldset", { class: "card pad" }, h("legend", {}, "Translation engine"),
-    h("div", { class: "radios" },
-      radio("engine", "auto", "Automatic (on-device first, then online)", settings.engine, () => { settings.engine = "auto"; saveSettings(); }),
-      radio("engine", "device", "On-device only", settings.engine, () => { settings.engine = "device"; saveSettings(); }),
-      radio("engine", "online", "Online only (MyMemory)", settings.engine, () => { settings.engine = "online"; saveSettings(); })),
-    h("p", { class: "kv" }, h("span", {}, "On-device translator"), devStatus),
-    h("p", { class: "fine" }, "Chrome on a computer (version 138 or newer) can translate on the device for free with no limit. Other browsers use MyMemory, a free online service with a daily limit."),
-    h("p", { class: "kv" }, h("span", {}, "Online use today"), h("span", { class: "num" }, `${used.toLocaleString()} of ${limit.toLocaleString()} characters`)),
-    h("label", { class: "field" }, h("span", {}, "Email for MyMemory (optional, raises the free limit to 50,000 characters a day)"), email),
-    h("p", { class: "fine" }, "Your email is only sent to MyMemory with translation requests. Translations you've already seen are stored on this device and don't count again."),
-    h("label", { class: "radio check" },
-      h("input", { type: "checkbox", checked: !!settings.autoSentence, onchange: (e) => { settings.autoSentence = e.target.checked; saveSettings(); } }),
-      h("span", {}, "Translate the whole sentence automatically when I tap a word")),
-    h("p", { class: "fine" }, "Off by default, so tapping words only uses the free online allowance for the word itself. Press “Translate sentence” in the popup when you want the context."));
+  const email = h("input", { type: "email", placeholder: "you@example.com", value: settings.email, autocomplete: "email" });
+  email.addEventListener("change", () => { settings.email = email.value.trim(); saveSettings(); toast(settings.email ? "Email saved on this device" : "Email removed"); });
+  const online = h("fieldset", { class: "card pad" }, h("legend", {}, "Online translation"),
+    check("Use MyMemory when on-device translation isn't available", !!settings.online, (v) => { settings.online = v; saveSettings(); }),
+    h("p", { class: "fine" }, "This sends the word or sentence to MyMemory, a free service with a daily limit. It's off unless you turn it on."),
+    h("p", { class: "kv fine" }, h("span", {}, "Used today"), h("span", { class: "num" }, `${used.toLocaleString("en")} of about ${limit.toLocaleString("en")} characters`)),
+    h("details", { open: !!settings.email }, h("summary", {}, "Raise the daily limit"),
+      h("label", { class: "field" }, h("span", {}, "Email for MyMemory (optional)"), email),
+      h("p", { class: "fine" }, "Your email is saved only in this browser and sent to ", h("a", { href: "https://mymemory.translated.net", target: "_blank", rel: "noopener" }, "MyMemory"), " with each online translation. Leselupe has no connection to them, and their privacy policy applies.")));
 
-  const lookGroup = h("fieldset", { class: "card pad" }, h("legend", {}, "Look"),
-    h("div", { class: "radios" },
-      ["system", "light", "sepia", "dark"].map((t) => radio("theme", t, t[0].toUpperCase() + t.slice(1), settings.theme, () => { settings.theme = t; saveSettings(); }))),
-    h("label", { class: "field" }, h("span", {}, "Text size"),
-      h("input", { type: "range", min: 15, max: 28, step: 1, value: String(settings.fontSize), oninput: (e) => { settings.fontSize = +e.target.value; saveSettings(); } })));
+  const lookGroup = h("fieldset", { class: "card pad" }, h("legend", {}, "Look"), themePicker(), sizeSlider());
 
-  const backupIn = h("input", { type: "file", accept: "application/json,.json", class: "visually-hidden", id: "backupIn" });
+  const backupIn = h("input", { type: "file", accept: "application/json,.json", hidden: true });
+  const STORES = ["books", "content", "words", "lists", "days"];
   backupIn.addEventListener("change", async () => {
     const f = backupIn.files[0];
+    backupIn.value = "";
     if (!f) return;
     try {
-      const data = JSON.parse(await f.text());
-      if (data.app !== "leselupe") throw new Error("This isn't a Leselupe backup file.");
-      for (const store of ["books", "content", "words", "lists", "days"]) if (Array.isArray(data[store])) await db.putMany(store, data[store]);
+      let data;
+      try { data = JSON.parse(await f.text()); } catch (e) { throw new Error("This file can't be read as a backup."); }
+      if (data?.app !== "leselupe") throw new Error("This isn't a Leselupe backup file.");
+      const key = { lists: "name", days: "date" };
+      for (const s of STORES) if (data[s] !== undefined && !(Array.isArray(data[s]) && data[s].every((x) => x && typeof x[key[s] || "id"] === "string"))) throw new Error("This backup is damaged, so nothing was changed.");
+      const n = (s) => (data[s] || []).length;
+      if (await dialog("Restore this backup?", h("p", {}, `It has ${n("books")} books and ${n("words")} saved words. Anything on this device with the same entry is replaced; the rest stays.`), [{ label: "Cancel" }, { label: "Restore", value: "yes", class: "primary" }]) !== "yes") return;
+      for (const s of STORES) if (data[s]) await db.putMany(s, data[s]);
+      if (data.settings && typeof data.settings === "object") { const { email: _, online: __, ...rest } = data.settings; settings = { ...settings, ...rest }; saveSettings(); }
       toast("Backup restored");
       route();
     } catch (e) { toast(e.message, "error"); }
-    backupIn.value = "";
   });
   const dataGroup = h("fieldset", { class: "card pad" }, h("legend", {}, "Your data"),
-    h("p", { class: "fine" }, "Books, progress and word lists are stored only in this browser. Make a backup to move them to another device."),
+    h("p", { class: "fine" }, "Books, progress and words are stored only in this browser. Safari can clear them if you don't open the site for a while, so add Leselupe to your Home Screen and download a backup now and then."),
     h("div", { class: "row-actions" },
       h("button", { class: "btn", onclick: async () => {
-        const data = { app: "leselupe", version: 1, exportedAt: new Date().toISOString() };
-        for (const store of ["books", "content", "words", "lists", "days"]) data[store] = await db.getAll(store);
+        const { email: _, ...safe } = settings;
+        const data = { app: "leselupe", version: 2, exportedAt: new Date().toISOString(), settings: safe };
+        for (const s of STORES) data[s] = await db.getAll(s);
         download(`leselupe-backup-${today()}.json`, JSON.stringify(data), "application/json");
       } }, "Download backup"),
-      backupIn, h("label", { class: "btn", for: "backupIn", tabindex: 0, role: "button", onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); backupIn.click(); } } }, "Restore backup"),
-      h("button", { class: "btn ghost", onclick: async () => { await db.clear("cache"); toast("Translation cache cleared"); } }, "Clear translation cache")));
+      backupIn, h("button", { class: "btn", onclick: () => backupIn.click() }, "Restore backup")));
 
-  const installBtn = h("button", { class: "btn primary", hidden: !installEvent, onclick: async () => {
-    if (!installEvent) return;
-    installEvent.prompt();
-    await installEvent.userChoice.catch(() => {});
-    installEvent = null;
-    installBtn.hidden = true;
-  } }, "Install app");
-  const installGroup = h("fieldset", { class: "card pad" }, h("legend", {}, "Use it like an app"),
-    installBtn,
-    h("p", { class: "fine" }, "iPhone: open this site in Safari, tap Share, then “Add to Home Screen”. Android: open the browser menu and choose “Install app” or “Add to Home screen”."));
+  const installGroup = h("fieldset", { class: "card pad" }, h("legend", {}, "Add to Home Screen"),
+    installEvent ? h("button", { class: "btn primary", onclick: async () => { const e = installEvent; installEvent = null; e.prompt(); await e.userChoice.catch(() => {}); route(); } }, "Install Leselupe") : null,
+    h("p", {}, h("b", {}, "iPad and iPhone: "), "open this page in Safari, tap Share, then Add to Home Screen."),
+    h("p", {}, h("b", {}, "Android: "), "open the browser menu, then Install app."));
 
+  const link = (href, t) => h("a", { href, target: "_blank", rel: "noopener" }, t);
   const about = h("section", { class: "card pad about" }, h("h2", {}, "About"),
-    h("p", { class: "fine" }, "Leselupe is free and needs no account. Meanings come from Wiktionary (CC BY-SA). Online translations come from MyMemory. Free books come from Project Gutenberg."));
+    h("p", {}, "Leselupe is an unofficial student project. It's free, with no ads and no tracking."),
+    h("p", { class: "fine" }, "Dictionary: ", link("https://en.wiktionary.org", "Wiktionary"), " via ", link("https://kaikki.org", "kaikki.org"), " (CC BY-SA), ", link("https://freedict.org", "FreeDict"), " (GPL). Sentence translation: ", link("https://github.com/mozilla/translations", "Mozilla"), " (MPL 2.0). Free books: ", link("https://www.gutenberg.org", "Project Gutenberg"), "."));
 
-  wrap.append(h("h1", {}, "Settings"), targetGroup, engineGroup, lookGroup, installGroup, dataGroup, about);
+  wrap.append(h("h1", {}, "Settings"), targetGroup, offline, lookGroup, dataGroup, installGroup, online, about);
   view.append(wrap);
+}
+function themePicker() {
+  return h("div", { class: "themes", role: "radiogroup", "aria-label": "Theme" }, [["system", "Auto"], ["light", "Light"], ["sepia", "Sepia"], ["dark", "Dark"]].map(([t, label]) =>
+    h("label", { class: "theme " + t }, h("input", { type: "radio", name: "theme" + Math.random().toString(36).slice(2, 5), checked: settings.theme === t, onchange: (e) => {
+      e.target.closest(".themes").querySelectorAll("input").forEach((i) => { i.checked = i === e.target; });
+      settings.theme = t; saveSettings();
+    } }), h("span", { class: "swatch", "aria-hidden": "true" }, "Aa"), h("span", {}, label))));
+}
+function sizeSlider() {
+  return h("label", { class: "field" }, h("span", {}, "Text size in books"),
+    h("input", { type: "range", min: 15, max: 32, step: 1, value: String(settings.fontSize), oninput: (e) => { settings.fontSize = +e.target.value; saveSettings(); } }));
 }
 
 // ---------------------------------------------------------------- start
 window.addEventListener("hashchange", route);
 (async function start() {
-  await loadSettings();
+  await Promise.all([loadSettings(), loadCatalog()]);
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
-  if (!navigator.onLine) toast("You're offline. Your books still open; translations need a connection.");
   route();
 })();

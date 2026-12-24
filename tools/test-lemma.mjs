@@ -1,0 +1,26 @@
+// node tools/test-lemma.mjs
+import { readFile } from "node:fs/promises";
+import { setLoader, lookup, toTurkish } from "../js/lemma.js";
+setLoader(async (d, i) => JSON.parse(await readFile(new URL(`../data/dict/${d}/${i}.json`, import.meta.url))));
+const T = [
+  // [lang, word, sentence, wanted base form]
+  ["de", "rufe", "Ich rufe dich morgen nach der Schule an.", "anrufen"], ["de", "an", "Ich rufe dich morgen nach der Schule an.", "anrufen"],
+  ["de", "steht", "Er steht jeden Morgen früh auf.", "aufstehen"], ["de", "ging", "Die Sonne ging langsam unter.", "untergehen"],
+  ["de", "schlägt", "Indem er noch eine aufschlägt und liest.", null], ["de", "aufschlägt", "Indem er noch eine aufschlägt.", "aufschlagen"],
+  ["de", "ging", "Er ging nach Hause.", "gehen"], ["de", "geschickt", "Nach dem Marchese ist geschickt.", null],
+  ["de", "Bittschriften", "Nichts als Bittschriften!", "Bittschrift"], ["de", "Häuser", "Die Häuser sind alt.", "Haus"], ["de", "angerufen", "Er hat angerufen.", "anrufen"],
+  ["de", "Laßt", "Laßt ihn rufen.", "lassen"], ["de", "muß", "Es muß sein.", "müssen"], ["de", "gefodert", "Viel gefodert, sehr viel.", "fordern"], ["de", "lieset", "Er lieset.", "lesen"], ["de", "daß", "Ich weiß, daß du kommst.", "dass"],
+  ["de", "Geschichtsbuch", "Das Geschichtsbuch liegt da.", null], ["de", "Uhrmacherwerkstatt", "Seine Uhrmacherwerkstatt war klein.", "Uhrmacherwerkstatt"], ["de", "arme", "Eine arme Frau.", "arm"], ["de", "Arme", "Er hob beide Arme.", "Arm"],
+  ["de", "daran", "Er denkt daran.", "daran"], ["de", "ab", "Der Kammerdiener geht ab.", "abgehen"], ["de", "Ist", "Ist er da?", "sein"], ["de", "schlug", "Er schlug das Buch auf und las.", "aufschlagen"], ["de", "constructor", "", undefined],
+  ["tr", "gelmeden", "", "gelmek"], ["tr", "insanların", "", "insan"], ["tr", "annesine", "", "anne"], ["tr", "ağacın", "", "ağaç"], ["tr", "yapabileceğini", "", "yapmak"], ["tr", "kapıyı", "", "kapı"], ["tr", "evdeki", "", "ev"], ["tr", "bilmiyordum", "", "bilmek"],
+  ["tr", "kitaplarımızdan", "", "kitap"], ["tr", "evlerinde", "", "ev"], ["tr", "gidiyorum", "", "gitmek"], ["tr", "okuduğumuz", "", "okumak"], ["tr", "gözlerini", "", "göz"], ["tr", "çocuğun", "", "çocuk"], ["tr", "bakacaklardı", "", "bakmak"], ["tr", "Ankara'da", "", "Ankara"], ["tr", "istemiyordu", "", "istemek"], ["tr", "yüzünü", "", "yüz"], ["tr", "kapattı", "", "kapatmak"], ["tr", "pencereden", "", "pencere"], ["tr", "baktı", "", "bakmak"], ["tr", "söylemişti", "", "söylemek"], ["tr", "güzeldi", "", "güzel"], ["tr", "İstanbul'un", "", "İstanbul"],
+];
+let bad = 0;
+for (const [lang, w, s, want] of T) {
+  const r = await lookup(w, lang, s);
+  const ok = want === undefined ? !r : want === null ? !!r : r?.lemma === want;
+  if (!ok) bad++;
+  console.log(ok ? "ok  " : "FAIL", w, "->", r ? `${r.lemma} [${r.kind}${r.uncertain ? "?" : ""}] ${r.entries[0].defs[0].slice(0, 50)}${r.parts ? " parts " + JSON.stringify(r.parts.map((p) => p.lemma || p)) : ""}${r.others.length ? " | also " + r.others.map((o) => o.lemma) : ""}` : r, ok ? "" : `(want ${want})`);
+}
+for (const [w, l] of [["Haus", "de"], ["anrufen", "de"], ["windows", "en"], ["thought", "en"], ["looking", "en"]]) { const r = await toTurkish(w, l); if (!r.length) bad++; console.log(w, "=>", r.slice(0, 3).join(", ")); }
+console.log(bad ? bad + " failed" : "all passed"); process.exit(bad ? 1 : 0);

@@ -1,0 +1,332 @@
+{
+ "year": "2026/2027",
+ "source": "https://www.ds-istanbul.net/kitap-listesi",
+ "grades": [
+  {
+   "id": "h",
+   "name": "Hazırlık"
+  },
+  {
+   "id": "9",
+   "name": "9. Sınıf",
+   "short": "9"
+  },
+  {
+   "id": "10",
+   "name": "10. Sınıf",
+   "short": "10"
+  },
+  {
+   "id": "11",
+   "name": "11. Sınıf",
+   "short": "11"
+  },
+  {
+   "id": "12",
+   "name": "12. Sınıf",
+   "short": "12"
+  }
+ ],
+ "books": [
+  {
+   "id": "denemeler",
+   "grade": "h",
+   "lang": "tr",
+   "title": "Denemeler",
+   "author": "Montaigne"
+  },
+  {
+   "id": "beyaz-gemi",
+   "grade": "h",
+   "lang": "tr",
+   "title": "Beyaz Gemi",
+   "author": "Cengiz Aytmatov"
+  },
+  {
+   "id": "butun-siirleri",
+   "grade": "h",
+   "lang": "tr",
+   "title": "Bütün Şiirleri",
+   "author": "Nazım Hikmet"
+  },
+  {
+   "id": "agri-dagi-efsanesi",
+   "grade": "h",
+   "lang": "tr",
+   "title": "Ağrı Dağı Efsanesi",
+   "author": "Yaşar Kemal"
+  },
+  {
+   "id": "mitologya",
+   "grade": "h",
+   "lang": "tr",
+   "title": "Mitologya",
+   "author": "Edith Hamilton"
+  },
+  {
+   "id": "cimri",
+   "grade": "h",
+   "lang": "tr",
+   "title": "Cimri",
+   "author": "Molière"
+  },
+  {
+   "id": "sineklerin-tanrisi",
+   "grade": "h",
+   "lang": "tr",
+   "title": "Sineklerin Tanrısı",
+   "author": "William Golding"
+  },
+  {
+   "id": "erebos",
+   "grade": "9",
+   "lang": "de",
+   "title": "Erebos",
+   "author": "Ursula Poznanski",
+   "isbn": [
+    "9783126741125"
+   ]
+  },
+  {
+   "id": "nach-vorn-nach-sueden",
+   "grade": "9",
+   "lang": "de",
+   "title": "Nach vorn, nach Süden",
+   "author": "Sarah Jäger",
+   "isbn": [
+    "9783126660044"
+   ]
+  },
+  {
+   "id": "dead-poets-society",
+   "grade": "9",
+   "lang": "en",
+   "title": "Dead Poets Society",
+   "author": "N. H. Kleinbaum",
+   "isbn": [
+    "9783125796904"
+   ]
+  },
+  {
+   "id": "buyumenin-turkce-tarihi",
+   "grade": "9",
+   "lang": "tr",
+   "title": "Büyümenin Türkçe Tarihi",
+   "author": "Murathan Mungan (ed.)",
+   "key": "mungan"
+  },
+  {
+   "id": "kurk-mantolu-madonna",
+   "grade": "9",
+   "lang": "tr",
+   "title": "Kürk Mantolu Madonna",
+   "author": "Sabahattin Ali"
+  },
+  {
+   "id": "beyaz-geceler",
+   "grade": "9",
+   "lang": "tr",
+   "title": "Beyaz Geceler",
+   "author": "F. M. Dostoyevski"
+  },
+  {
+   "id": "kral-lear",
+   "grade": "9",
+   "lang": "tr",
+   "title": "Kral Lear",
+   "author": "William Shakespeare"
+  },
+  {
+   "id": "calikusu",
+   "grade": "9",
+   "lang": "tr",
+   "title": "Çalıkuşu",
+   "author": "Reşat Nuri Güntekin"
+  },
+  {
+   "id": "yazinsal-turler",
+   "grade": "9",
+   "lang": "tr",
+   "title": "Yazınsal Türler",
+   "author": "Emin Özdemir"
+  },
+  {
+   "id": "besuch-der-alten-dame",
+   "grade": "10",
+   "lang": "de",
+   "title": "Der Besuch der alten Dame",
+   "author": "Friedrich Dürrenmatt",
+   "isbn": [
+    "9783257230451"
+   ]
+  },
+  {
+   "id": "sonnenallee",
+   "grade": "10",
+   "lang": "de",
+   "title": "Am kürzeren Ende der Sonnenallee",
+   "author": "Thomas Brussig",
+   "isbn": [
+    "9783442774050"
+   ]
+  },
+  {
+   "id": "we-were-liars",
+   "grade": "10",
+   "lang": "en",
+   "title": "We Were Liars",
+   "author": "E. Lockhart",
+   "isbn": [
+    "9783060366552"
+   ]
+  },
+  {
+   "id": "cenk-hikayeleri",
+   "grade": "10",
+   "lang": "tr",
+   "title": "Cenk Hikayeleri",
+   "author": "Murathan Mungan"
+  },
+  {
+   "id": "puslu-kitalar-atlasi",
+   "grade": "10",
+   "lang": "tr",
+   "title": "Puslu Kıtalar Atlası",
+   "author": "İhsan Oktay Anar"
+  },
+  {
+   "id": "palto",
+   "grade": "10",
+   "lang": "tr",
+   "title": "Bir Delinin Anı Defteri, Palto, Burun",
+   "author": "N. V. Gogol",
+   "alt": [
+    "Bir Delinin Anı Defteri",
+    "Palto"
+   ]
+  },
+  {
+   "id": "oteki-renkler",
+   "grade": "10",
+   "lang": "tr",
+   "title": "Öteki Renkler",
+   "author": "Orhan Pamuk"
+  },
+  {
+   "id": "1984",
+   "grade": "10",
+   "lang": "tr",
+   "title": "1984",
+   "author": "George Orwell",
+   "alt": [
+    "Bin Dokuz Yüz Seksen Dört"
+   ]
+  },
+  {
+   "id": "edebi-akimlar",
+   "grade": "10",
+   "lang": "tr",
+   "title": "Edebi Akımlar",
+   "author": "İsmail Çetişli"
+  },
+  {
+   "id": "emilia-galotti",
+   "grade": "11",
+   "lang": "de",
+   "title": "Emilia Galotti",
+   "author": "Gotthold Ephraim Lessing",
+   "isbn": [
+    "9783140222808"
+   ],
+   "bundled": "books/emilia-galotti.json",
+   "words": true
+  },
+  {
+   "id": "richter-und-sein-henker",
+   "grade": "11",
+   "lang": "de",
+   "title": "Der Richter und sein Henker",
+   "author": "Friedrich Dürrenmatt",
+   "isbn": [
+    "9783257225358"
+   ],
+   "words": true
+  },
+  {
+   "id": "kindred",
+   "grade": "11",
+   "lang": "en",
+   "title": "Kindred",
+   "author": "Octavia E. Butler",
+   "isbn": [
+    "9781472258229"
+   ],
+   "words": true
+  },
+  {
+   "id": "suc-ve-ceza",
+   "grade": "11",
+   "lang": "tr",
+   "title": "Suç ve Ceza",
+   "author": "F. M. Dostoyevski"
+  },
+  {
+   "id": "donusum",
+   "grade": "11",
+   "lang": "tr",
+   "title": "Dönüşüm",
+   "author": "Franz Kafka"
+  },
+  {
+   "id": "bir-dinozorun-anilari",
+   "grade": "11",
+   "lang": "tr",
+   "title": "Bir Dinozorun Anıları",
+   "author": "Mina Urgan"
+  },
+  {
+   "id": "zerbrochene-krug",
+   "grade": "12",
+   "lang": "de",
+   "title": "Der zerbrochene Krug",
+   "author": "Heinrich von Kleist",
+   "isbn": [
+    "9783141081138"
+   ]
+  },
+  {
+   "id": "heimsuchung",
+   "grade": "12",
+   "lang": "de",
+   "title": "Heimsuchung",
+   "author": "Jenny Erpenbeck",
+   "isbn": [
+    "9783328102519"
+   ]
+  },
+  {
+   "id": "oryx-and-crake",
+   "grade": "12",
+   "lang": "en",
+   "title": "Oryx and Crake",
+   "author": "Margaret Atwood",
+   "isbn": [
+    "9780349004068"
+   ]
+  },
+  {
+   "id": "kirmizi-pazartesi",
+   "grade": "12",
+   "lang": "tr",
+   "title": "Kırmızı Pazartesi",
+   "author": "Gabriel García Márquez"
+  },
+  {
+   "id": "korkuyu-beklerken",
+   "grade": "12",
+   "lang": "tr",
+   "title": "Korkuyu Beklerken",
+   "author": "Oğuz Atay"
+  }
+ ]
+}

@@ -1,0 +1,6 @@
+# Never commit school books or test files
+*.pdf
+*.epub
+fixtures/
+.claude/
+node_modules/

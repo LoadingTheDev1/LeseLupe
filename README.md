@@ -1,82 +1,96 @@
 # Leselupe
 
-A free reader for books in another language. Tap any word to see its meaning, tap a sentence to translate it, save words to lists and see how much you've read. It works in any modern browser and can be added to a phone's home screen like an app. There's no account, no server and no cost.
+**Alman Liseliler için, Alman Liselilerden.**
 
-## Features
+A free reading app for the German, English and Turkish books we read at school. Tap a word to see its meaning, save it, and practise it later. It runs in the browser on iPad, phone and laptop, and works offline.
 
-- **Import books**: EPUB, PDF (with a text layer) and TXT. You can also drag files onto the page.
-- **Free books**: search Project Gutenberg's public-domain catalog and add a book with one tap.
-- **Tap a word**: you get the base form (for example *Fensterläden → Fensterladen*), the part of speech, its meanings, and a *Translate sentence* button that translates the whole sentence so you see it in context.
-- **Tap a sentence**: switch the reader from *Word* to *Sentence* mode. You can also select any phrase and press *Translate selection*.
-- **English or Turkish**: translations are in English by default; switch to Turkish any time in Settings.
-- **Word lists**: save words together with their sentence, sort them into your own lists, search them and export them as CSV (this works with Anki and spreadsheets).
-- **Reading stats**: progress per book, time spent reading, a daily streak, a 14-day chart, words read and books finished.
-- **Reading comfort**: light, sepia and dark themes, adjustable text size and line spacing, read-aloud, and chapter navigation.
-- **Works offline**: the app and your books stay on the device. Only translations need the internet.
-- **Backup**: download one file and restore it on another device.
+Live: https://loadingthedev1.github.io/LeseLupe/
 
-## Host your own copy
+Unofficial student project. No ads, no payments, no tracking, no accounts.
 
-The site is plain files with no build step, published with GitHub Pages. It must be served over **https**. Opening `index.html` straight from your disk won't work, because browsers block modules on `file://`.
+## What it does
 
-1. Fork this repository, or create a new public one and upload these files (`index.html` must be at the top level).
-2. Go to *Settings → Pages → Build and deployment*, choose *Deploy from a branch*, then `main` / `root`.
-3. After a minute the site is live at `https://<your-name>.github.io/<repo>/`.
+- **Library**: one tab per grade (Hazırlık to 12. Sınıf) with the books on the school list. Import your own PDF, EPUB or TXT and it goes to the right tab. *Emilia Galotti* is included because it's in the public domain.
+- **Tap a word**: base form, meanings in English or Turkish, separable verbs (*geht … ab → abgehen*), compound words and Turkish endings. Uncertain results are marked as a best guess.
+- **Translate a sentence**: on the device, after one download of 15 to 40 MB.
+- **Words**: saved with their sentence and book. Search, sort into lists, export as CSV.
+- **Flashcards**: words come back after longer and longer breaks.
+- **Class word lists**: for *Emilia Galotti*, *Der Richter und sein Henker* and *Kindred*. These are first drafts that no teacher has checked yet.
+- **Free books**: search Project Gutenberg.
+- **Stats, themes, text size, read-aloud, backup and restore**.
 
-**Try it locally:** run `python3 -m http.server 8000` inside the folder, then open http://localhost:8000.
+It can't read scanned PDFs (pages that are pictures) or copy-protected EPUBs, and it says so when you try.
 
-## Install on a phone
+## Install it on an iPad or phone
 
-- **iPhone**: open the site in Safari, tap *Share*, then *Add to Home Screen*.
-- **Android**: open it in Chrome, open the ⋮ menu, then *Install app* (or *Add to Home screen*).
+- **iPad and iPhone**: open the site in Safari, tap *Share*, then *Add to Home Screen*.
+- **Android**: open it in Chrome, open the menu, then *Install app*.
 
-## Where translations come from (all free)
-
-| What | Service | Limits |
-|---|---|---|
-| Word meanings, base forms | [Wiktionary](https://en.wiktionary.org) REST API | Free. Text is CC BY-SA. |
-| Words and sentences, on the device | Chrome's built-in Translator (desktop Chrome 138+) | Free, no limit, works offline after a one-time language download. |
-| Words and sentences, online | [MyMemory](https://mymemory.translated.net) | About 5,000 characters a day per user. Adding an email in Settings raises this to about 50,000 (see Privacy). |
-
-Every translation is cached on the device, so looking something up again costs nothing. The app tries the on-device translator first. If the browser doesn't have one, it uses MyMemory. To make the allowance last, tapping a word only translates the word; the sentence is translated when you press *Translate sentence* in the popup. You can make that automatic in Settings.
-
-Machine translation is not perfect. Idioms and literary style are sometimes translated too literally, and Wiktionary is strongest for English meanings. For Turkish, the app shows the machine translation with the English dictionary meaning under it.
+Then open *Settings → Offline* and download the dictionary and the sentence translation you need. Make a backup now and then: if the browser's data is deleted, your books and words go with it.
 
 ## Privacy
 
-Books, progress, word lists and settings are stored only in the browser's own storage (IndexedDB) on the device. Nothing is uploaded anywhere. The only data that leaves the device is the word or sentence being translated (sent to Wiktionary or MyMemory) and Gutenberg searches.
+Books, words, progress and settings stay in the browser on your device and are never uploaded.
 
-**About the optional email:** if you enter an email in Settings, it is sent to MyMemory, a separate service run by Translated, with every online translation request, so they can give you the higher free limit. Leselupe isn't affiliated with MyMemory, and their privacy policy covers how they use it. The email is stored only in your browser and goes nowhere else. Leave the box empty to translate anonymously. Clearing the browser's site data deletes everything, so use *Settings → Download backup* from time to time.
+Data leaves the device only in these cases:
 
-## Updating the site
+- You search or download from *Free books* (Project Gutenberg and Gutendex).
+- You press *Translate online once* or turn on *Online translation* in Settings. The text goes to [MyMemory](https://mymemory.translated.net). If you enter an email there for a higher limit, it's sent to MyMemory too.
+- You tap a word in a book that isn't German, English or Turkish. The word is looked up on Wiktionary.
 
-After changing files, change `VERSION` at the top of `sw.js` (for example `leselupe-v2`) so installed copies refresh their offline cache.
+## Copyright rule
+
+**Never put a copyrighted book in this repository**, not even for a short time. Every student imports their own copy. Word lists may contain single words and translations, not passages from the book. `.gitignore` blocks PDF and EPUB files as a safety net.
+
+## Publish it with GitHub Pages
+
+1. Put all files in a public repository, with `index.html` at the top level.
+2. Open *Settings → Pages*. Choose *Deploy from a branch*, then `main` and `/ (root)`.
+3. After a minute or two the site is at `https://<your-name>.github.io/<repo>/`.
+
+**For every update**, raise `VERSION` at the top of `sw.js` (for example `leselupe-v4`). If you add a file the app needs offline, add it to `SHELL` in the same file.
+
+**Run it on your computer:** `node tools/serve.mjs 8000`, then open http://localhost:8000. Opening `index.html` directly doesn't work.
+
+## Change books and word lists
+
+- **Books per grade**: edit `data/catalog.json`.
+- **A new word list**: copy a file in `data/wordlists/`, name it after the book's `id` in the catalog, set `"words": true` for that book, and add the file to `SHELL` in `sw.js`.
 
 ## Files
 
 ```
-index.html             page shell
-css/app.css            all styles (themes, layout)
-js/app.js              screens: library, reader, words, stats, free books, settings
-js/importers.js        EPUB / PDF / TXT → paragraphs and chapters
-js/translate.js        Chrome on-device translator, MyMemory, Wiktionary, cache
-js/gutenberg.js        Project Gutenberg search and download (via gutendex.com)
-js/text.js             word and sentence detection, language guess
-js/db.js               on-device storage
-js/sample.js           a short original German story to try the app
-sw.js                  offline support
-manifest.webmanifest   app name and icons for home-screen install
-vendor/                JSZip (EPUB) and pdf.js (PDF)
-fonts/                 Literata and IBM Plex Sans
+index.html, css/app.css   page and styles
+js/app.js                 all screens
+js/importers.js           PDF, EPUB and TXT to paragraphs
+js/recognize.js           matches an imported file to the school list
+js/lemma.js, dictionary.js   base forms and the offline dictionary
+js/engine.js, translate.js   sentence translation
+js/srs.js                 when a flashcard comes back
+js/db.js                  storage on the device (IndexedDB)
+sw.js                     offline support
+data/                     school list, word lists, dictionary
+models/                   translation models
+tools/                    scripts that build the data, and tests (node tools/test-*.mjs)
+speedtest.html            measures translation speed on a device
 ```
 
-## Credits and licences
+## Ideas for version 2
 
-- [pdf.js](https://mozilla.github.io/pdf.js/) by Mozilla: Apache License 2.0 (`vendor/LICENSE-pdfjs.txt`)
-- [JSZip](https://stuk.github.io/jszip/): MIT or GPLv3 (`vendor/LICENSE-jszip.md`)
-- [Literata](https://github.com/googlefonts/literata) and [IBM Plex Sans](https://github.com/IBM/plex): SIL Open Font License 1.1 (`fonts/`)
-- Word meanings: [Wiktionary](https://en.wiktionary.org), CC BY-SA 4.0
-- Online translation: [MyMemory](https://mymemory.translated.net) by Translated
-- Free books: [Project Gutenberg](https://www.gutenberg.org) through [Gutendex](https://gutendex.com)
+A shared *Texts* tab with codes and nicknames, a small database, and OCR for scans. None of this is built yet.
 
-Only import books you have the right to read in this way. Project Gutenberg books are public domain in the USA. Check the rules in your own country.
+## Sources and licences
+
+| What | Source | Licence |
+|---|---|---|
+| *Emilia Galotti* (Lessing, 1772) | [Project Gutenberg 9108](https://www.gutenberg.org/ebooks/9108), without its header, footer and notes | Public domain |
+| Book lists | [Alman Lisesi 2026/2027](https://www.ds-istanbul.net/kitap-listesi), titles and authors only | |
+| German and Turkish dictionary | [Wiktionary](https://en.wiktionary.org) via [kaikki.org](https://kaikki.org) | CC BY-SA 4.0 |
+| Turkish translations of words | [FreeDict](https://freedict.org) deu-tur, eng-tur | GPL 2 or later |
+| Translation models | [Mozilla](https://github.com/mozilla/translations) | MPL 2.0 |
+| Translation engine | [Bergamot](https://github.com/browsermt/bergamot-translator) 0.4.9 | MPL 2.0 |
+| PDF reading | [pdf.js](https://mozilla.github.io/pdf.js/) | Apache 2.0 |
+| EPUB reading | [JSZip](https://stuk.github.io/jszip/) | MIT or GPL 3 |
+| Fonts | [Literata](https://github.com/googlefonts/literata), [IBM Plex Sans](https://github.com/IBM/plex) | SIL OFL 1.1 |
+
+The licence texts are next to the files they cover.

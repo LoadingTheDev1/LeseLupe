@@ -1,8 +1,17 @@
-// Offline support: keep the app itself on the device. Translations and Gutenberg downloads always go to the network.
-const VERSION = "leselupe-v2";
+// Offline support: keeps the app itself on the device.
+// Change VERSION with every release so installed copies refresh.
+// The dictionary and translation models have their own caches (see js/dictionary.js and js/engine.js).
+const VERSION = "leselupe-v3";
+const ENGINE = "leselupe-engine-1";
+const KEEP = [VERSION, ENGINE, "leselupe-dict-1", "leselupe-models-v1"];
 const SHELL = [
   "./",
+  "./books/emilia-galotti.json",
   "./css/app.css",
+  "./data/catalog.json",
+  "./data/wordlists/emilia-galotti.json",
+  "./data/wordlists/kindred.json",
+  "./data/wordlists/richter-und-sein-henker.json",
   "./fonts/ibm-plex-sans-latin-400-normal.woff2",
   "./fonts/ibm-plex-sans-latin-500-normal.woff2",
   "./fonts/ibm-plex-sans-latin-600-normal.woff2",
@@ -23,9 +32,15 @@ const SHELL = [
   "./index.html",
   "./js/app.js",
   "./js/db.js",
+  "./js/dictionary.js",
+  "./js/dictkey.js",
+  "./js/engine.js",
   "./js/gutenberg.js",
   "./js/importers.js",
+  "./js/lemma.js",
+  "./js/recognize.js",
   "./js/sample.js",
+  "./js/srs.js",
   "./js/text.js",
   "./js/translate.js",
   "./manifest.webmanifest",
@@ -35,13 +50,13 @@ const SHELL = [
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("leselupe-") && !KEEP.includes(k)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -52,15 +67,21 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // APIs and downloads: straight to the network
 
+  if (/\/(models|data\/dict)\//.test(url.pathname)) return; // the page stores these itself
+
+  if (url.pathname.includes("/vendor/bergamot/")) {
+    event.respondWith(caches.open(ENGINE).then((c) => c.match(req).then((hit) => hit || fetch(req).then((res) => { if (res.ok) c.put(req, res.clone()); return res; }))));
+    return;
+  }
   const put = (res) => {
     if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req.mode === "navigate" ? "./" : req, copy)); }
     return res;
   };
-  const isCode = req.mode === "navigate" || /\.(html|js|css|webmanifest)$/.test(url.pathname) && !url.pathname.includes("/vendor/");
+  const isCode = req.mode === "navigate" || /\.(html|js|css|json|webmanifest)$/.test(url.pathname) && !url.pathname.includes("/vendor/");
   if (isCode) {
     // network first, so updates arrive right away; the cached copy is used offline
     event.respondWith(
-      fetch(req).then(put).catch(() =>
+      fetch(req, { cache: "no-cache" }).then(put).catch(() =>
         caches.match(req.mode === "navigate" ? "./" : req).then((r) => r || caches.match("./index.html")))
     );
     return;

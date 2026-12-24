@@ -1,0 +1,7 @@
+* text=auto
+*.gz binary
+*.wasm binary
+*.woff2 binary
+*.png binary
+vendor/** -text
+models/** -text
