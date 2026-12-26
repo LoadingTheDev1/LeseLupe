@@ -163,7 +163,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v30"; // the same as VERSION in sw.js
+const APP = "leselupe-v31"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1034,7 +1034,8 @@ function errorText(e) {
   return e.message || T("Couldn't translate this right now.");
 }
 function engineNote(engine) {
-  return engine === "device" ? T("Translated on your device") : engine === "online" ? T("Translated online by MyMemory") : engine === "ai" || engine === "book" ? T("Translated by AI, can contain mistakes") : "";
+  const ai = engine === "ai" || engine === "book", warn = R?.book.lang === "de" && (ai || engine === "device") ? T("Heads up: the AI can mess up, especially with old German books") : "";
+  return [engine === "device" ? T("Translated on your device") : engine === "online" ? T("Translated online by MyMemory") : ai && !warn ? T("Translated by AI, can contain mistakes") : "", warn].filter(Boolean).join(". ");
 }
 
 let targetChanged = () => {}; // keeps the button in the reader's top bar up to date
@@ -1929,6 +1930,7 @@ async function renderSettings() {
   email.addEventListener("change", () => { settings.email = email.value.trim(); saveSettings(); toast(settings.email ? T("Email saved on this device") : T("Email removed")); });
   const online = h("fieldset", { class: "card pad" }, h("legend", {}, T("Online translation")),
     check(T("Better translations by AI"), !!settings.cloud, (v) => { settings.cloud = v; saveSettings(); }),
+    h("p", {}, T("Heads up: the AI can mess up, especially with old German books")),
     h("p", { class: "fine" }, T("Sentences you ask to translate are sent to Leselupe's server at Cloudflare and saved there for everyone, without your name. To count the daily limit, your device sends a random number. Your books are never sent. When this is off or you're offline, the translator on your device is used, which is less exact.")),
     check(T("Use MyMemory when on-device translation isn't available"), !!settings.online, (v) => { settings.online = v; saveSettings(); }),
     h("p", { class: "fine" }, T("This sends the word or sentence to MyMemory, a free service with a daily limit. It's off unless you turn it on.")),

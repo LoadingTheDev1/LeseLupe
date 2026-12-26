@@ -119,6 +119,7 @@ const TR = {
   "Translate sentence": "Cümleyi çevir",
   "Translate online once": "Bir kerelik internetten çevir",
   "Translating…": "Çevriliyor…",
+  "Heads up: the AI can mess up, especially with old German books": "Yapay zeka özellikle eski almanca kitaplarında bozulabiliyo bilginiz olsun",
   "Translated by AI, can contain mistakes": "Yapay zekâ çevirdi, hata olabilir",
   "Translated on your device": "Cihazında çevrildi",
   "Translated online by MyMemory": "MyMemory ile internetten çevrildi",
