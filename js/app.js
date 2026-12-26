@@ -1662,7 +1662,7 @@ async function renderSettings() {
   };
   const pairs = settings.target === "tr" ? [["de", "tr", "German to Turkish", 40], ["en", "tr", "English to Turkish", 15]] : [["de", "en", "German to English", 25], ["tr", "en", "Turkish to English", 15]];
   const offline = h("fieldset", { class: "card pad" }, h("legend", {}, "Offline"),
-    h("p", { class: "fine" }, "Everything here runs on your device. Nothing you read is sent anywhere."),
+    h("p", { class: "fine" }, "Once downloaded, these work on your device without internet, and nothing you look up with them is sent anywhere. Ask AI is different: it needs internet and sends the sentence you ask about."),
     dl("Dictionary", "Word meanings for German, Turkish and English. About 11 MB. It downloads by itself the first time you open Leselupe.", async () => (await storedShare()) >= 1, (say) => downloadAll((n, t) => say(`${Math.round((n / t) * 100)}%`)), downloading()),
     pairs.map(([a, b, name, mb]) => dl(`${name} sentences`, `About ${mb} MB to download.`, async () => (await engine.missingMB(a, b)) === 0, async (say) => { say("Downloading…"); await engine.prepare(a, b); })));
 

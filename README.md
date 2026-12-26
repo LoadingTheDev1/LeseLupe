@@ -39,6 +39,7 @@ Books you import, words, progress and settings stay in the browser on your devic
 
 Data leaves the device only in these cases:
 
+- The library asks our book server which books are online for everyone, and downloads one when you open it. The server keeps no logs of this.
 - You tap *Ask AI*. That one sentence goes through our small server to Cloudflare Workers AI, with a random number that limits how often one device can ask. The server keeps no logs or copies of it.
 - You search or download from *Free books* (Project Gutenberg and Gutendex).
 - You press *Translate online once* or turn on *Online translation* in Settings. The text goes to [MyMemory](https://mymemory.translated.net). If you enter an email there for a higher limit, it's sent to MyMemory too.
