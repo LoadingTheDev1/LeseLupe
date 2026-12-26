@@ -187,6 +187,11 @@ legend + * { clear: both; }
 
 .chip { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 2px; background: var(--surface-2); color: var(--ink-2); font-size: 0.75rem; font-weight: 500; letter-spacing: 0.02em; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+/* Words | Sentences */
+.kinds { display: flex; gap: 4px; margin: 0 0 14px; border-bottom: 2px solid var(--line); }
+.kinds button { min-height: 44px; padding: 8px 16px; margin-bottom: -2px; border: 0; border-bottom: 4px solid transparent; background: none; color: var(--ink-2); font: inherit; font-weight: 600; cursor: pointer; }
+.kinds button[aria-selected="true"] { border-color: var(--accent); color: var(--ink); }
+.kinds .count { font-size: 0.8rem; font-weight: 500; opacity: 0.75; font-variant-numeric: tabular-nums; }
 .chip-btn {
   display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 6px 12px; border-radius: var(--radius);
   border: 1.5px solid var(--line); background: var(--surface); color: var(--ink-2); font-weight: 500; font-size: 0.9rem; cursor: pointer;

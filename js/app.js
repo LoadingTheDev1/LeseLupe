@@ -11,7 +11,7 @@ import { textWords } from "./textwords.js";
 import { BOOKS_URL, knownBooks, refreshBooks, fetchBook } from "./online.js";
 import { renderAdmin } from "./admin.js";
 import { GAMES, play } from "./games.js";
-import { fromSaved, fromClass, usable } from "./gamelogic.js";
+import { fromSaved, fromClass, usable, isSentence } from "./gamelogic.js";
 import { fixWord, correct, shift, detectLanguage } from "./fix.js";
 import { storedShare, downloadAll, downloading, autoDownload } from "./dictionary.js";
 import { recognize } from "./recognize.js";
@@ -159,7 +159,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v19"; // the same as VERSION in sw.js
+const APP = "leselupe-v20"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, "Made by ", h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -182,7 +182,7 @@ async function route() {
     else if (name === "discover") await renderDiscover();
     else if (name === "words") await renderWords();
     else if (name === "class" && parts[1]) await renderClass(parts[1]);
-    else if (name === "practice") await renderPractice(decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[2] || ""));
+    else if (name === "practice") await renderPractice(decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[2] || ""), parts[3] || "");
     else if (name === "texts") await renderTexts();
     else if (name === "addtext") await renderAddText(decodeURIComponent(parts[1] || ""));
     else if (name === "textwords" && parts[1]) await renderTextWords(decodeURIComponent(parts[1]));
@@ -357,7 +357,7 @@ async function renderLibrary() {
       h("span", { class: "now-text" }, h("span", { class: "fine" }, "Continue reading"), h("strong", {}, recent.title),
         h("span", { class: "bar" }, h("span", { style: { width: Math.round(recent.progress.percent) + "%" } }))), h("span", { class: "now-num num" }, Math.round(recent.progress.percent) + "%")) : null,
     due ? h("a", { class: "now-card", href: "#/practice" }, h("span", { class: "due-count num" }, String(due)),
-      h("span", { class: "now-text" }, h("span", { class: "fine" }, "Flashcards"), h("strong", {}, due === 1 ? "word to practise" : "words to practise")), icon("next")) : null) : null;
+      h("span", { class: "now-text" }, h("span", { class: "fine" }, "Flashcards"), h("strong", {}, due === 1 ? "card to practise" : "cards to practise")), icon("next")) : null) : null;
   const hero = h("div", { class: "hero" }, h("div", { class: "hero-in" },
     h("div", { class: "emblem", html: '<svg viewBox="0 0 512 512" aria-hidden="true"><use href="#emblem"/></svg>' }),
     h("h1", { class: "slogan", lang: "tr" }, h("span", {}, "Alman Liseliler için, "), h("span", {}, "Alman Liselilerden.")),
@@ -1253,11 +1253,12 @@ document.addEventListener("pointerdown", (e) => {
 window.addEventListener("resize", () => { if (!sheet.hidden) sheet.classList.toggle("bottom", window.matchMedia("(max-width: 700px)").matches); });
 
 // ---------------------------------------------------------------- words
-const wordsState = { list: "All", book: "", q: "" };
+const wordsState = { kind: "words", list: "All", book: "", q: "" };
 
 async function renderWords() {
   const lists = await listNames();
-  const all = (await db.getAll("words")).sort((a, b) => b.addedAt - a.addedAt);
+  const saved = (await db.getAll("words")).sort((a, b) => b.addedAt - a.addedAt);
+  const sentences = wordsState.kind === "sentences", all = saved.filter((w) => isSentence(w) === sentences);
   const books = await db.getAll("books");
   const titles = Object.fromEntries(books.map((b) => [b.id, b.title]));
   if (wordsState.list !== "All" && !lists.includes(wordsState.list)) wordsState.list = "All";
@@ -1268,6 +1269,8 @@ async function renderWords() {
     (!wordsState.book || w.bookId === wordsState.book) &&
     (!wordsState.q || (w.word + " " + w.lemma + " " + w.tr).toLowerCase().includes(wordsState.q.toLowerCase())));
 
+  const kinds = h("div", { class: "kinds", role: "tablist", "aria-label": "Words or sentences" }, [["words", "Words"], ["sentences", "Sentences"]].map(([id, name]) =>
+    h("button", { role: "tab", "aria-selected": String(wordsState.kind === id), onclick: () => { const y = scrollY; wordsState.kind = id; route().then(() => scrollTo(0, y)); } }, name, " ", h("span", { class: "count" }, String(saved.filter((w) => isSentence(w) === (id === "sentences")).length)))));
   const chips = h("div", { class: "chips", role: "tablist", "aria-label": "Lists" });
   const drawChips = () => {
     chips.textContent = "";
@@ -1293,7 +1296,7 @@ async function renderWords() {
   };
   drawChips();
 
-  const search = h("input", { type: "search", placeholder: "Search words", "aria-label": "Search words", value: wordsState.q });
+  const search = h("input", { type: "search", placeholder: "Search " + wordsState.kind, "aria-label": "Search " + wordsState.kind, value: wordsState.q });
   const bookSel = h("select", { "aria-label": "Filter by book" }, h("option", { value: "" }, "All books"),
     books.map((b) => h("option", { value: b.id, selected: b.id === wordsState.book }, b.title)));
   const listEl = h("ul", { class: "wordlist" });
@@ -1304,7 +1307,7 @@ async function renderWords() {
     countEl.textContent = `${items.length} ${items.length === 1 ? "entry" : "entries"}`;
     listEl.textContent = "";
     if (!items.length) {
-      listEl.append(h("li", { class: "empty-li" }, all.length ? "Nothing matches these filters." : "No saved words yet. While reading, tap a word and press Save."));
+      listEl.append(h("li", { class: "empty-li" }, all.length ? "Nothing matches these filters." : sentences ? "No saved sentences yet. While reading, switch from Word to Sentence at the top, tap a sentence and press Save." : "No saved words yet. While reading, tap a word and press Save."));
       return;
     }
     for (const w of items) {
@@ -1332,7 +1335,7 @@ async function renderWords() {
 
   const inList = all.filter((w) => wordsState.list === "All" || w.list === wordsState.list);
   const dueNow = queue(inList).length;
-  const practise = h("a", { class: "btn primary", href: "#/practice" + (wordsState.list === "All" ? "" : "/" + encodeURIComponent(wordsState.list)) }, dueNow ? `Practise ${dueNow}` : "Practise");
+  const practise = h("a", { class: "btn primary", href: `#/practice/${wordsState.list === "All" ? "" : encodeURIComponent(wordsState.list)}//${wordsState.kind}` }, `Practise ${dueNow ? dueNow + " " : ""}${dueNow === 1 ? wordsState.kind.slice(0, -1) : wordsState.kind}`);
   const withLists = catalog.books.filter((c) => c.words);
   const exportBtn = h("button", { class: "btn" }, "Export CSV");
   exportBtn.addEventListener("click", () => {
@@ -1342,20 +1345,20 @@ async function renderWords() {
     const q = (s) => `"${String(s || "").replace(/^[=+\-@\t]/, "'$&").replace(/"/g, '""')}"`;
     const rows = [["Word", "Base form", "Translation", "Sentence", "Sentence translation", "Book", "List", "Added"].map(q).join(",")];
     items.forEach((w) => rows.push([w.word, w.lemma, w.tr, w.sentence, w.sentenceTr, titles[w.bookId] || w.bookTitle, w.list, new Date(w.addedAt).toISOString().slice(0, 10)].map(q).join(",")));
-    download(`leselupe-${wordsState.list === "All" ? "words" : wordsState.list.replace(/\W+/g, "-")}.csv`, "﻿" + rows.join("\n"), "text/csv;charset=utf-8");
+    download(`leselupe-${wordsState.list === "All" ? "" : wordsState.list.replace(/\W+/g, "-") + "-"}${wordsState.kind}.csv`, "﻿" + rows.join("\n"), "text/csv;charset=utf-8");
   });
   const deleteList = wordsState.list !== "All" && wordsState.list !== "My words"
     ? h("button", { class: "btn ghost danger", onclick: async (e) => {
         const b = e.currentTarget;
-        if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Tap again: words move to My words"; return; }
-        for (const w of all.filter((x) => x.list === wordsState.list)) { w.list = "My words"; await db.put("words", w); }
+        if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Tap again: everything in it moves to My words"; return; }
+        for (const w of saved.filter((x) => x.list === wordsState.list)) { w.list = "My words"; await db.put("words", w); }
         await db.del("lists", wordsState.list);
         wordsState.list = "All";
         route();
       } }, "Delete list")
     : null;
 
-  const played = { id: wordsState.list === "All" ? "all" : "list:" + wordsState.list, cards: usable(inList.filter((w) => w.tr).map(fromSaved)) };
+  const played = { id: wordsState.list === "All" ? "all" : "list:" + wordsState.list, cards: usable(saved.filter((w) => w.tr && !isSentence(w) && (wordsState.list === "All" || w.list === wordsState.list)).map(fromSaved)) };
   const noWords = !played.cards.length && withLists.length;
   wrap.append(
     h("div", { class: "head-row" }, h("div", {}, h("h1", {}, "Words"), h("p", { class: "lede" }, "Everything you saved, with the sentence it came from.")),
@@ -1365,8 +1368,8 @@ async function renderWords() {
         : [gameTiles(played), h("p", {}, h("a", { href: "#/play/" + encodeURIComponent(played.id) }, "Choose other words"))]),
     withLists.length ? h("section", { class: "class-row" }, h("h2", { class: "shelf-title" }, "Class word lists"), h("div", { class: "class-links" }, withLists.map((c) =>
       h("a", { class: "class-link card", href: "#/class/" + c.id }, cover(c, "tiny"), h("span", {}, h("strong", { lang: c.lang }, c.title), h("span", { class: "fine" }, shelves.find((s) => s.id === c.grade)?.name || "")))))) : null,
-    h("h2", { class: "shelf-title" }, "Your words"),
-    chips,
+    h("h2", { class: "shelf-title" }, "Your words and sentences"),
+    kinds, chips,
     h("div", { class: "filters" }, search, bookSel, countEl),
     listEl);
   view.append(wrap);
@@ -1593,7 +1596,7 @@ async function renderTextWords(id) {
 // ---------------------------------------------------------------- word games
 // A set is "all", "list:<name>", "book:<id>" or "class:<school book>"; class lists can be played without saving them first.
 async function gameSets() {
-  const words = (await db.getAll("words")).filter((w) => w.tr), books = await db.getAll("books"), out = [];
+  const words = (await db.getAll("words")).filter((w) => w.tr && !isSentence(w)), books = await db.getAll("books"), out = [];
   const add = (id, name, group, cards, extra = {}) => { const u = usable(cards); if (u.length) out.push({ id, name, group, cards: u, ...extra }); };
   add("all", "All my words", "Your words", words.map(fromSaved));
   for (const n of await listNames()) add("list:" + n, n, "Your lists", words.filter((w) => w.list === n).map(fromSaved), { list: n });
@@ -1631,9 +1634,9 @@ async function renderPlay(setId, gameId) {
     gameTiles(set),
     set.group !== "Class word lists" ? h("p", { class: "fine" }, "Writing a word correctly in Type also counts for its flashcard.") : null));
 }
-async function renderPractice(listName, bookId = "") {
+async function renderPractice(listName, bookId = "", kind = "") {
   const all = await db.getAll("words");
-  const pool = all.filter((w) => (!listName || w.list === listName) && (!bookId || w.bookId === bookId));
+  const pool = all.filter((w) => (!listName || w.list === listName) && (!bookId || w.bookId === bookId) && (!kind || isSentence(w) === (kind === "sentences")));
   const back = bookId ? "#/texts" : "#/words";
   const cards = queue(pool);
   const total = cards.length;
@@ -1647,7 +1650,7 @@ async function renderPractice(listName, bookId = "") {
     const when = next ? daysUntil(next.srs.due) : 0;
     wrap.append(h("div", { class: "empty" },
       h("h1", {}, total ? "Done for now" : pool.length ? "Nothing to practise today" : "No flashcards yet"),
-      h("p", { class: "lede" }, total ? `You went through ${total} ${total === 1 ? "card" : "cards"}${again ? ` and repeated ${again}` : ""}.` : pool.length ? "Your words are all up to date." : "Save words while you read, or add a class list."),
+      h("p", { class: "lede" }, total ? `You went through ${total} ${total === 1 ? "card" : "cards"}${again ? ` and repeated ${again}` : ""}.` : pool.length ? `Your ${kind || "words"} are all up to date.` : kind === "sentences" ? "Save sentences while you read." : "Save words while you read, or add a class list."),
       next ? h("p", { class: "fine" }, `Next cards ${when <= 1 ? "tomorrow" : `in ${when} days`}.`) : null,
       h("div", { class: "row-actions" }, more ? h("button", { class: "btn primary", onclick: route }, `Practise ${more} more`) : null, h("a", { class: "btn" + (more ? "" : " primary"), href: back }, bookId ? "Back to texts" : "Back to words"))));
   };

@@ -8,6 +8,12 @@ export function brief(s) {
   const first = String(s || "").replace(/\([^)]*\)/g, " ").split(/[;,]/).map((x) => x.replace(/\s+/g, " ").trim()).find(Boolean) || String(s || "").trim();
   return first.length > 46 ? first.slice(0, 45).replace(/\s+\S*$/, "") + "…" : first;
 }
+/** A saved entry that is a sentence, not a word or a short phrase ("auf jeden Fall"). */
+export const isSentence = (w) => {
+  if (w.pos === "sentence") return true;
+  const t = (w.word || "").trim(), n = t.split(/\s+/).length;
+  return n > 1 && (n > 5 || /[.!?…]["”“»«’')]*$/.test(t));
+};
 export const fromSaved = (w) => ({ front: w.lemma || w.word, back: brief(w.tr), full: w.tr, lang: w.lang, target: w.target, pos: (w.pos || "").split(",")[0], word: w });
 export function fromClass(x, lang, target) {
   const [pos, g] = x.pos.split(",").map((s) => s.trim()), tr = target === "tr" ? x.tr : x.en;

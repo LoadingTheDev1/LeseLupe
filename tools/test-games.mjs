@@ -1,7 +1,7 @@
 // node tools/test-games.mjs: the rules of the word games
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { brief, fromClass, fromSaved, usable, choices, judge, clock } from "../js/gamelogic.js";
+import { isSentence, brief, fromClass, fromSaved, usable, choices, judge, clock } from "../js/gamelogic.js";
 assert.equal(brief("çalışma odası (hükümdarın), oda"), "çalışma odası"); assert.equal(brief("(x)"), "(x)"); assert.ok(brief("a very long explanation that goes on and on without any comma at all").length <= 46);
 const c = (front, lang = "de") => ({ front, lang });
 for (const [t, card, want] of [["die Schule", c("die Schule"), "right"], ["Schule", c("die Schule"), "article"], ["der schule", c("die Schule"), "article"], ["die Shule", c("die Schule"), "almost"], ["schoen", c("schön"), "right"], ["schon", c("schön"), "almost"], ["gross", c("groß"), "right"],
@@ -15,4 +15,5 @@ for (const id of ["emilia-galotti", "richter-und-sein-henker", "kindred"]) for (
 }
 assert.equal(usable([fromSaved({ word: "x", tr: "", lang: "de", target: "tr" }), fromSaved({ word: "ok", tr: "ok", lang: "en", target: "tr" })]).length, 0);
 assert.equal(clock(12340), "12.3 s"); assert.equal(clock(75000), "1:15 min");
+for (const [word, pos, want] of [["Haus", "noun", 0], ["auf jeden Fall", "selection", 0], ["Ich?", "sentence", 1], ["Guten Morgen, Conti.", "selection", 1], ["etc.", "", 0], ["der Prinz von Guastalla", "selection", 0], ["Sie ist gestern in die Stadt", "selection", 1], ["„Wer bist du?“", "selection", 1], [undefined, undefined, 0]]) assert.equal(isSentence({ word, pos }), !!want, word);
 console.log("games: all passed");
