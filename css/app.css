@@ -296,11 +296,24 @@ body.dragging .drop-hint { display: grid; }
 .rbar .pct { min-width: 38px; text-align: right; color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .type-panel { position: fixed; z-index: 25; top: 60px; right: 12px; width: min(300px, calc(100vw - 24px)); padding: 16px; display: grid; gap: 14px; box-shadow: var(--shadow); }
 
+/* The text lies on a sheet of paper, like the real pages of a PDF. */
 .page {
-  max-width: 36em; margin: 0 auto; padding: 32px 20px 40px;
+  width: min(42em, 100% - 32px); min-height: calc(100vh - 160px); min-height: calc(100dvh - 160px);
+  margin: 18px auto 28px; padding: 56px clamp(28px, 9%, 84px) 48px;
+  background: var(--surface); color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line), 0 2px 10px rgb(0 0 0 / .08);
   font-family: var(--serif); font-size: var(--read-size); line-height: var(--read-lh);
   hyphens: auto; -webkit-hyphens: auto; overflow-wrap: break-word;
   cursor: text;
+}
+/* "Auto" on a dark device keeps white paper with the light colours. Only choosing "Dark" makes the page dark. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .page {
+    --bg: #ffffff; --surface: #ffffff; --surface-2: #edf2f9; --ink: #0b1a33; --ink-2: #33435e; --muted: #5a6880; --line: #cfd9e8;
+    --accent: #004296; --accent-ink: #ffffff; --accent-soft: #dce8fa; --edge: #004296;
+    --mark: #b3d1ff; --mark-ink: #0b1a33; --saved: rgba(0, 66, 150, 0.09); --saved-line: #5b8bd0; --danger: #b3261a;
+    color-scheme: light;
+  }
 }
 .page p { margin: 0 0 0.85em; text-align: start; }
 .page h2 { font-size: 1.9em; margin: 1.2em 0 0.6em; line-height: 1.05; hyphens: manual; }
@@ -338,7 +351,7 @@ mark.lu-active { background: var(--mark); color: var(--mark-ink); }
   .cover-author { line-height: 1.15; }
   .cover-author { font-size: 0.7rem; }
 
-  .page { padding: 22px 18px 32px; }
+  .page { width: calc(100% - 16px); margin: 8px auto 16px; padding: 26px 18px 32px; }
   .secnav .btn { padding: 6px 10px; }
 }
 @media (max-width: 480px) { .rbar .pct { display: none; } }
