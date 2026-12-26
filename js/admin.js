@@ -34,6 +34,18 @@ export async function renderAdmin(ui) {
     pw.focus({ preventScroll: true });
   }
 
+  // New sentences translated today. The free allowance starts again at midnight UTC, which is shown in local time.
+  function usage(tr) {
+    const reset = new Date(); reset.setUTCHours(24, 0, 0, 0);
+    const min = Math.max(1, Math.ceil((reset - Date.now()) / 60000)), left = min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
+    const n = (x) => x.toLocaleString("en");
+    return h("section", { class: "card pad" }, h("h2", { class: "shelf-title" }, "Turkish translations"),
+      h("p", {}, h("strong", {}, `${n(tr.today)} of ${n(tr.perDay)}`), " new sentences used today"),
+      h("div", { class: "bar" }, h("span", { style: { width: Math.min(100, (100 * tr.today) / tr.perDay) + "%" } })),
+      h("p", {}, `Resets at ${reset.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}, in ${left}`),
+      h("p", { class: "fine" }, `${n(tr.saved)} sentences saved in total. Saved sentences don't count again, and Emilia Galotti is built into the app, so it isn't counted here.`));
+  }
+
   // Every book of one grade: the school list first, then other books the admin added to it.
   function list(books, allowed, tr) {
     const schoolBook = (id) => catalog.books.find((c) => c.id === id), gradeOf = (b) => schoolBook(b.catalogId)?.grade || b.grade;
@@ -53,9 +65,7 @@ export async function renderAdmin(ui) {
     };
     show();
     wrap.replaceChildren(h("div", { class: "head-row" }, h("div", {}, h("h1", {}, "Admin"), h("p", { class: "fine" }, "Files you add here are public: anyone who opens Leselupe can read them. The number shows how many are online.")),
-      h("button", { class: "btn", onclick: () => { online.logout(); loginForm(); } }, "Log out")), tabs, body,
-      tr ? h("section", { class: "card pad" }, h("h2", { class: "shelf-title" }, "Turkish translations"), h("p", {}, `${tr.today.toLocaleString("en")} of ${tr.perDay.toLocaleString("en")} new sentences used today`),
-        h("div", { class: "bar" }, h("span", { style: { width: Math.min(100, (100 * tr.today) / tr.perDay) + "%" } })), h("p", { class: "fine" }, `${tr.saved.toLocaleString("en")} sentences are saved and don't count again. The day starts at 03:00 Turkish time.`)) : "");
+      h("button", { class: "btn", onclick: () => { online.logout(); loginForm(); } }, "Log out")), tr ? usage(tr) : "", tabs, body);
   }
 
   function choose({ old, school }) {
