@@ -1,0 +1,18 @@
+// node tools/test-games.mjs: the rules of the word games
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { brief, fromClass, fromSaved, usable, choices, judge, clock } from "../js/gamelogic.js";
+assert.equal(brief("çalışma odası (hükümdarın), oda"), "çalışma odası"); assert.equal(brief("(x)"), "(x)"); assert.ok(brief("a very long explanation that goes on and on without any comma at all").length <= 46);
+const c = (front, lang = "de") => ({ front, lang });
+for (const [t, card, want] of [["die Schule", c("die Schule"), "right"], ["Schule", c("die Schule"), "article"], ["der schule", c("die Schule"), "article"], ["die Shule", c("die Schule"), "almost"], ["schoen", c("schön"), "right"], ["schon", c("schön"), "almost"], ["gross", c("groß"), "right"],
+  ["Haus", c("das Maus"), "wrong"], ["ein", c("aus"), "wrong"], ["", c("Haus"), "wrong"], ["go", c("to go", "en"), "right"], ["ıslak", c("ıslak", "tr"), "right"], ["İyi", c("iyi", "tr"), "right"], ["die", c("die Schule"), "wrong"], ["der", c("der"), "right"]]) assert.equal(judge(t, card), want, `${t} / ${card.front}`);
+for (const id of ["emilia-galotti", "richter-und-sein-henker", "kindred"]) for (const target of ["tr", "en"]) {
+  const l = JSON.parse(await readFile(new URL(`../data/wordlists/${id}.json`, import.meta.url))), all = l.words.map((x) => fromClass(x, l.lang, target)), cards = usable(all);
+  assert.ok(cards.length > 40, id);
+  for (const card of cards) for (const side of ["front", "back"]) { const o = choices(card, cards, side); assert.equal(o.length, 4); assert.ok(o.includes(card)); assert.equal(new Set(o.map((x) => x[side])).size, 4); }
+  for (const card of cards) assert.equal(judge(card.front, card), "right");
+  console.log(id, target, cards.length, "of", all.length, cards.slice(0, 3).map((x) => x.front + " = " + x.back).join(" | "));
+}
+assert.equal(usable([fromSaved({ word: "x", tr: "", lang: "de", target: "tr" }), fromSaved({ word: "ok", tr: "ok", lang: "en", target: "tr" })]).length, 0);
+assert.equal(clock(12340), "12.3 s"); assert.equal(clock(75000), "1:15 min");
+console.log("games: all passed");

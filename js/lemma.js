@@ -1,5 +1,6 @@
 // Finds the dictionary entry behind a word in a text: inflected forms, German separable verbs and
 // compounds, old spelling, Turkish suffixes. `load(dict, shard)` returns one parsed dictionary file.
+import { EN_TR, DE_TR } from "./everyday.js";
 import { SHARDS, shardOf, lower } from "./dictkey.js";
 
 let load = null;
@@ -205,19 +206,41 @@ async function turkish(word) {
 const EN_IRREGULAR = Object.fromEntries("was:be were:be been:be am:be is:be are:be had:have has:have did:do done:do does:do went:go gone:go said:say made:make took:take taken:take came:come saw:see seen:see knew:know known:know got:get gotten:get gave:give given:give found:find thought:think told:tell became:become left:leave felt:feel brought:bring began:begin begun:begin kept:keep held:hold wrote:write written:write stood:stand heard:hear let:let meant:mean met:meet ran:run paid:pay sat:sit spoke:speak spoken:speak lay:lie lain:lie led:lead grew:grow grown:grow lost:lose fell:fall fallen:fall sent:send built:build understood:understand drew:draw drawn:draw broke:break broken:break spent:spend cut:cut rose:rise risen:rise drove:drive driven:drive bought:buy wore:wear worn:wear chose:choose chosen:choose slept:sleep woke:wake woken:wake caught:catch taught:teach fought:fight sought:seek threw:throw thrown:throw flew:fly flown:fly shook:shake shaken:shake hid:hide hidden:hide struck:strike sang:sing sung:sing swam:swim swum:swim ate:eat eaten:eat drank:drink drunk:drink forgot:forget forgotten:forget froze:freeze frozen:freeze stole:steal stolen:steal swore:swear sworn:swear tore:tear torn:tear bit:bite bitten:bite bled:bleed fed:feed fled:flee hung:hang shot:shoot stuck:stick swept:sweep wept:weep crept:creep bent:bend lent:lend dealt:deal dug:dig won:win sold:sell slid:slide spun:spin children:child men:man women:woman feet:foot teeth:tooth mice:mouse geese:goose people:person lives:life wives:wife knives:knife leaves:leaf selves:self thieves:thief wolves:wolf better:good best:good worse:bad worst:bad".split(" ").map((x) => x.split(":")));
 export function englishStems(word) {
   const w = word.toLowerCase().replace(/['’]s?$/, ""), out = [w];
-  if (EN_IRREGULAR[w]) out.push(EN_IRREGULAR[w]);
+  if (Object.hasOwn(EN_IRREGULAR, w)) out.unshift(EN_IRREGULAR[w]); // "found" is nearly always "find"
   const add = (re, ...subs) => { if (re.test(w)) for (const s of subs) out.push(w.replace(re, s)); };
   add(/ies$/, "y", "ie"); add(/(s|x|z|ch|sh|o)es$/, "$1", "$1e"); add(/s$/, "");
   add(/ied$/, "y", "ie"); add(/([b-df-hj-np-tv-z])\1(ed|ing|er|est)$/, "$1", "$1$1"); add(/ed$/, "", "e"); add(/ing$/, "", "e");
   add(/ier$/, "y"); add(/iest$/, "y"); add(/er$/, "", "e"); add(/est$/, "", "e"); add(/ily$/, "y"); add(/ly$/, "");
-  return [...new Set(out)].filter((x) => x.length > 1);
+  return [...new Set(out)].filter((x) => x === w || x.length > 2 || /^(go|do|be)$/.test(x)); // not "ths" to "th"
 }
 
 /** Turkish equivalents of a base form, from FreeDict. */
 export async function toTurkish(word, lang) {
-  if (lang === "de") return (await raw("de-tr", lower(word, "de"))) || [];
-  if (lang === "en") for (const s of englishStems(word)) { const r = await raw("en-tr", s); if (r) return r; }
-  return [];
+  if (lang === "de") return DE_TR.get(word) || (await raw("de-tr", lower(word, "de"))) || [];
+  return lang === "en" ? (await englishTurkish(word)).list : [];
+}
+// FreeDict mixes labels such as "(k.dili)" and run-on entries into the meanings.
+const tidy = (list) => [...new Set((list || []).map((x) => x.split(/\.\s+(?=\p{L})/u)[0].replace(/\([^()]*\)/g, " ").replace(/\s+/g, " ").replace(/[\s.;:]+$/, "").trim()).filter((x) => x && !/[()]/.test(x)))];
+// The base form that is in the dictionary, with its Turkish meanings ("carried" gives "carry").
+export async function englishTurkish(word) {
+  const w = word.toLowerCase(), stems = englishStems(word);
+  for (const s of [w, ...stems]) if (EN_TR.has(s)) return { base: s, list: EN_TR.get(s) };
+  for (const s of stems) { const list = tidy(await raw("en-tr", s)); if (list.length) return { base: s, list }; }
+  return { base: word, list: [] };
+}
+// Some people are listed only as "Lehrer:in". Give the ordinary words, "der Lehrer" and "die Lehrerin", instead.
+async function person(word) {
+  const m = word.match(/^(\p{Lu}\p{L}{2,}?)(in|innen)?$/u);
+  if (!m) return null;
+  for (const base of m[2] ? [m[1]] : [word, word.replace(/(?:en|es|n|s|e)$/, "")]) {
+    const neutral = (await entriesOf(base + ":in", "de"))[0]?.defs[0].match(/equivalent of [^“]*“([^”]+)”/)?.[1];
+    const plain = (await entriesOf(base, "de")).find((e) => e.pos === "noun" && e.gender === "m")?.defs[0];
+    const def = plain || neutral;
+    if (!def || (!m[2] && !neutral)) continue;
+    const lemma = m[2] ? base + "in" : base;
+    return { lemma, entries: [{ word: lemma, pos: "noun", gender: m[2] ? "f" : "m", defs: [m[2] ? "female " + def : def] }], kind: lemma === word ? "exact" : "form", uncertain: false, others: [] };
+  }
+  return null;
 }
 
 /**
@@ -260,6 +283,8 @@ export async function lookup(word, lang, sentence = "", at = null) {
   };
   let found = await direct(word), kind = "";
   if (!found) for (const v of oldSpelling(word)) { found = await direct(v); if (found) { kind = "old"; break; } }
+  if (found?.some((f) => !f.lemma.includes(":"))) found = found.filter((f) => !f.lemma.includes(":"));
+  if (!found?.some((f) => f.own)) { const p = await person(word); if (p) return p; }
   if (found) {
     const seen = new Set(), list = [];
     for (const f of found.slice(0, 5)) {

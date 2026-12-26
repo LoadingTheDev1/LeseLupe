@@ -1,7 +1,7 @@
 // Offline support: keeps the app itself on the device.
 // Change VERSION with every release so installed copies refresh.
 // The dictionary and translation models have their own caches (see js/dictionary.js and js/engine.js).
-const VERSION = "leselupe-v3";
+const VERSION = "leselupe-v4";
 const ENGINE = "leselupe-engine-1";
 const KEEP = [VERSION, ENGINE, "leselupe-dict-1", "leselupe-models-v1"];
 const SHELL = [
@@ -12,6 +12,8 @@ const SHELL = [
   "./data/wordlists/emilia-galotti.json",
   "./data/wordlists/kindred.json",
   "./data/wordlists/richter-und-sein-henker.json",
+  "./fonts/barlow-condensed-latin-700-normal.woff2",
+  "./fonts/barlow-condensed-latin-ext-700-normal.woff2",
   "./fonts/ibm-plex-sans-latin-400-normal.woff2",
   "./fonts/ibm-plex-sans-latin-500-normal.woff2",
   "./fonts/ibm-plex-sans-latin-600-normal.woff2",
@@ -40,8 +42,21 @@ const SHELL = [
   "./js/lemma.js",
   "./js/recognize.js",
   "./js/sample.js",
+  "./js/ai.js",
+  "./js/everyday.js",
+  "./js/fix.js",
+  "./js/gamelogic.js",
+  "./js/games.js",
+  "./js/online.js",
+  "./js/admin.js",
+  "./js/share.js",
+  "./js/spell.js",
+  "./data/spell/de.json",
+  "./data/spell/en.json",
+  "./data/spell/tr.json",
   "./js/srs.js",
   "./js/text.js",
+  "./js/textwords.js",
   "./js/translate.js",
   "./manifest.webmanifest",
   "./vendor/jszip.min.js",

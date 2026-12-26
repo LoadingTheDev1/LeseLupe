@@ -4,7 +4,15 @@ import { WORD_RE, wordAt, sentenceAt, countWords } from "./text.js";
 import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload } from "./translate.js";
 import * as engine from "./engine.js";
 import { lookup, toTurkish, englishStems } from "./lemma.js";
-import { storedShare, downloadAll } from "./dictionary.js";
+import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
+import { textWords } from "./textwords.js";
+import { BOOKS_URL, knownBooks, refreshBooks, fetchBook } from "./online.js";
+import { renderAdmin } from "./admin.js";
+import { GAMES, play } from "./games.js";
+import { fromSaved, fromClass, usable } from "./gamelogic.js";
+import { aiReady, askAI, aiLeft, AI_MAX, AI_DAILY } from "./ai.js";
+import { fixWord, correct, shift, detectLanguage } from "./fix.js";
+import { storedShare, downloadAll, downloading, autoDownload } from "./dictionary.js";
 import { recognize } from "./recognize.js";
 import { isDue, schedule, queue, daysUntil } from "./srs.js";
 import { searchGutenberg, fetchGutenbergBook } from "./gutenberg.js";
@@ -96,18 +104,17 @@ function download(filename, text, type) {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
 }
-function hueFor(s) {
-  let x = 0;
-  for (const c of s) x = (x * 31 + c.charCodeAt(0)) >>> 0;
-  return ["#17675f", "#8c3b2e", "#2f4f86", "#6a4480", "#7d5a12", "#3f6630", "#93385a", "#26596e"][x % 8];
-}
+// Covers are coloured by the language you read in, like a series of school paperbacks.
+const langClass = (lang) => "l-" + (["de", "en", "tr"].includes(lang) ? lang : "x");
 async function requestPersist() {
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { /* optional */ }
 }
 
 // ---------------------------------------------------------------- settings
 let settings = {
-  target: "en", // English by default; Turkish can be picked in Settings
+  target: "tr", // Turkish by default; English can be picked in Settings or in the reader
+  targetChosen: false, // true once the reader picks a language
+  aiOk: false, // the student has read what Ask AI sends
   online: undefined, // MyMemory; decided in loadSettings, off by default
   shelf: "",
   theme: "system",
@@ -124,7 +131,13 @@ async function loadSettings() {
   // People who chose the online translator or gave an email before keep it.
   if (settings.online === undefined) settings.online = settings.engine === "online" || !!settings.email;
   delete settings.engine;
+  // English used to be the default. Move people who never picked it to Turkish, once.
+  if (s && s.targetChosen === undefined) { settings.target = "tr"; settings.targetChosen = false; db.kvSet("settings", settings).catch(() => {}); }
   applyLook();
+}
+function chooseTarget(t) {
+  settings.target = t; settings.targetChosen = true;
+  saveSettings();
 }
 function saveSettings() {
   db.kvSet("settings", settings).catch(() => {});
@@ -137,8 +150,14 @@ function applyLook() {
   root.style.setProperty("--read-size", settings.fontSize + "px");
   root.style.setProperty("--read-lh", String(settings.lineHeight));
   const meta = $('meta[name="theme-color"]');
-  if (meta) meta.content = getComputedStyle(root).getPropertyValue("--bar").trim() || "#17675f";
+  if (meta) meta.content = getComputedStyle(root).getPropertyValue(document.body.classList.contains("reading") ? "--bg" : "--hero").trim() || "#17675f";
 }
+
+// Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
+const TEXTS_ON = false;
+// Shown in the footer and in Settings.
+const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
+const credit = () => h("p", { class: "credit" }, "Made by ", h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
 
 // ---------------------------------------------------------------- router
 let cleanup = null;
@@ -146,9 +165,11 @@ async function route() {
   if (cleanup) { try { cleanup(); } catch (e) { /* ignore */ } cleanup = null; }
   closeSheet();
   const parts = location.hash.replace(/^#\/?/, "").split("/");
-  const name = parts[0] || "library";
+  let name = parts[0] || "library";
+  if (!TEXTS_ON && ["texts", "addtext", "textwords", "t"].includes(name)) name = "library";
   document.body.classList.toggle("reading", name === "read");
-  document.querySelectorAll(".tabs a").forEach((a) => a.setAttribute("aria-current", a.dataset.route === ({ class: "words", practice: "words" }[name] || name) ? "page" : "false"));
+  applyLook();
+  document.querySelectorAll(".tabs a").forEach((a) => a.setAttribute("aria-current", a.dataset.route === ({ class: "words", play: "words", practice: parts[2] ? "texts" : "words", addtext: "texts", textwords: "texts", t: "texts" }[name] || name) ? "page" : "false"));
   view.textContent = "";
   window.scrollTo(0, 0);
   try {
@@ -156,7 +177,13 @@ async function route() {
     else if (name === "discover") await renderDiscover();
     else if (name === "words") await renderWords();
     else if (name === "class" && parts[1]) await renderClass(parts[1]);
-    else if (name === "practice") await renderPractice(parts[1] ? decodeURIComponent(parts[1]) : "");
+    else if (name === "practice") await renderPractice(decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[2] || ""));
+    else if (name === "texts") await renderTexts();
+    else if (name === "addtext") await renderAddText(decodeURIComponent(parts[1] || ""));
+    else if (name === "textwords" && parts[1]) await renderTextWords(decodeURIComponent(parts[1]));
+    else if (name === "t") await renderShared(parts[1] || "");
+    else if (name === "play") await renderPlay(decodeURIComponent(parts[1] || "all"), parts[2] || "");
+    else if (name === "admin") await renderAdmin({ h, view, dialog, toast, busy, catalog, shelves, langNames: LANG_NAMES });
     else if (name === "stats") await renderStats();
     else if (name === "settings") await renderSettings();
     else await renderLibrary();
@@ -197,7 +224,7 @@ const shelfOf = (b) => schoolBook(b.catalogId)?.grade || b.shelf || "other";
 function dialog(title, body, actions) {
   return new Promise((done) => {
     const d = h("dialog", { class: "dialog", "aria-label": title }, h("h2", {}, title), body,
-      h("div", { class: "dialog-actions" }, actions.map((a) => h("button", { class: "btn " + (a.class || ""), onclick: () => d.close(a.value) }, a.label))));
+      h("div", { class: "dialog-actions" }, actions.map((a) => h("button", { class: "btn " + (a.class || ""), onclick: () => { a.run?.(); d.close(a.value); } }, a.label))));
     d.addEventListener("close", () => { d.remove(); done(d.returnValue || ""); });
     d.addEventListener("click", (e) => { if (e.target === d) d.close(""); });
     document.body.append(d);
@@ -219,6 +246,22 @@ async function saveNewBook(book, extra = {}) {
   requestPersist();
   return id;
 }
+/** The same place in a new version of a book. */
+const samePlace = (old, blocks) => ({ ...old.progress, block: Math.min(blocks.length - 1, Math.round((old.progress.block / Math.max(1, old.blockCount)) * blocks.length)) });
+/** Opens a book from the admin. It's stored on the device the first time, and again when the admin replaced it. */
+async function openOnline(o) {
+  const id = "online-" + o.id, old = await db.get("books", id), here = old && await db.get("content", id);
+  if (!here || (old.version !== o.version && navigator.onLine)) {
+    busy("Opening the book…");
+    try {
+      const { blocks, version } = await fetchBook(o.id);
+      await saveNewBook({ title: o.title, author: o.author, lang: o.lang, blocks }, { id, source: "online", version, catalogId: schoolBook(o.catalogId)?.id || null, shelf: o.grade, ...(old ? { addedAt: old.addedAt, lastOpenedAt: old.lastOpenedAt, progress: samePlace(old, blocks) } : {}) });
+    } catch (e) {
+      if (!here) { if (e.code === "gone") { await refreshBooks(true).catch(() => {}); route(); } toast(e.message, "error"); return; }
+    } finally { busy(null); }
+  }
+  location.hash = "#/read/" + encodeURIComponent(id);
+}
 async function openBundled(c) {
   const id = "school-" + c.id;
   if (!(await db.get("books", id)) || !(await db.get("content", id))) {
@@ -238,6 +281,20 @@ async function openBundled(c) {
   location.hash = "#/read/" + id;
 }
 
+/** Has this file been imported before? Returns "same" (identical text), "skip", "replace:<id>" or "" (add it). */
+async function checkCopies(book, catalogId) {
+  const mine = (await db.getAll("books")).filter((b) => b.source === "file"), text = book.blocks.map((b) => b.s).join("\n");
+  for (const b of mine.filter((b) => b.blockCount === book.blocks.length)) {
+    const c = await db.get("content", b.id);
+    if (c && c.blocks.map((x) => x.s).join("\n") === text) return { how: "same", book: b };
+  }
+  const old = catalogId && mine.filter((b) => b.catalogId === catalogId).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
+  if (!old) return { how: "add" };
+  busy(null);
+  const how = await dialog("You already have this book", h("p", {}, `“${old.title}” is on your shelf, but this file is a different version. If you replace it, your words stay and you keep roughly the same place.`),
+    [{ label: "Cancel" }, { label: "Keep both", value: "add" }, { label: "Replace", value: "replace", class: "primary" }]);
+  return { how: how || "skip", book: old };
+}
 async function handleFiles(files, wanted = null) {
   let last = null;
   for (const f of files) {
@@ -247,7 +304,11 @@ async function handleFiles(files, wanted = null) {
       const front = book.blocks.slice(0, 120).map((b) => b.s).join("\n").slice(0, 8000);
       const c = schoolBook(wanted) || recognize(catalog.books, { fileName: f.name, title: book.title, author: book.author, front });
       if (c) { book.title = c.title; book.author = c.author; }
-      await saveNewBook(book, { source: "file", catalogId: c?.id || null });
+      const { how, book: old } = await checkCopies(book, c?.id);
+      if (how === "skip") continue;
+      if (how === "same") { last = shelfOf(old); toast(`You already have “${old.title}”.`); continue; }
+      const again = how === "replace" ? { id: old.id, addedAt: old.addedAt, lastOpenedAt: old.lastOpenedAt, progress: samePlace(old, book.blocks) } : {};
+      await saveNewBook(book, { source: "file", catalogId: c?.id || null, ...again });
       last = c ? c.grade : "other";
       const shelf = shelves.find((s) => s.id === last).name;
       toast(c ? `“${c.title}” is in ${shelf}.` : `“${book.title}” isn't on a school list, so it's in ${shelf}.`);
@@ -269,59 +330,66 @@ function pickFiles(catalogId = null) { pickFor = catalogId; picker.multiple = !c
 const importButton = (label = "Import a book") => h("button", { class: "btn primary", onclick: () => pickFiles() }, icon("upload"), label);
 
 async function renderLibrary() {
-  const books = await db.getAll("books");
+  let books = await db.getAll("books"), online = await knownBooks(), gone = false;
   await matchOldBooks(books);
   const words = await db.getAll("words");
   const wcount = {};
   words.forEach((w) => { wcount[w.bookId] = (wcount[w.bookId] || 0) + 1; });
-  const recent = books.filter((b) => b.lastOpenedAt && (b.progress?.percent || 0) < 99).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
-  if (!shelves.some((s) => s.id === settings.shelf)) settings.shelf = recent ? shelfOf(recent) : shelves[0].id;
+  const recent = books.filter((b) => (TEXTS_ON || b.source !== "text") && b.lastOpenedAt && (b.progress?.percent || 0) < 99).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
+  if (!shelves.some((s) => s.id === settings.shelf)) settings.shelf = recent && recent.source !== "text" ? shelfOf(recent) : shelves[0].id;
   const due = words.filter((w) => isDue(w)).length;
-  const wrap = h("div", { class: "wrap" },
-    h("div", { class: "hero" },
-      h("div", {}, h("h1", { class: "slogan", lang: "tr" }, "Alman Liseliler için, ", h("span", { class: "marker" }, "Alman Liselilerden.")),
-        h("p", { class: "lede" }, "Read your school books and tap any word to see what it means.")),
-      importButton()),
-    recent || due ? h("div", { class: "now" },
-      recent ? h("a", { class: "now-card card", href: "#/read/" + encodeURIComponent(recent.id) }, cover(recent, "tiny"),
-        h("span", { class: "now-text" }, h("span", { class: "fine" }, "Continue reading"), h("strong", {}, recent.title),
-          h("span", { class: "bar" }, h("span", { style: { width: Math.round(recent.progress.percent) + "%" } }))), h("span", { class: "num" }, Math.round(recent.progress.percent) + "%")) : null,
-      due ? h("a", { class: "now-card card", href: "#/practice" }, h("span", { class: "due-count num" }, String(due)),
-        h("span", { class: "now-text" }, h("span", { class: "fine" }, "Flashcards"), h("strong", {}, due === 1 ? "word to practise" : "words to practise")), icon("next")) : null) : null);
+  const now = recent || due ? h("div", { class: "now" },
+    recent ? h("a", { class: "now-card", href: "#/read/" + encodeURIComponent(recent.id) }, cover(recent, "tiny"),
+      h("span", { class: "now-text" }, h("span", { class: "fine" }, "Continue reading"), h("strong", {}, recent.title),
+        h("span", { class: "bar" }, h("span", { style: { width: Math.round(recent.progress.percent) + "%" } }))), h("span", { class: "now-num num" }, Math.round(recent.progress.percent) + "%")) : null,
+    due ? h("a", { class: "now-card", href: "#/practice" }, h("span", { class: "due-count num" }, String(due)),
+      h("span", { class: "now-text" }, h("span", { class: "fine" }, "Flashcards"), h("strong", {}, due === 1 ? "word to practise" : "words to practise")), icon("next")) : null) : null;
+  const hero = h("div", { class: "hero" }, h("div", { class: "hero-in" },
+    h("div", { class: "emblem", html: '<svg viewBox="0 0 512 512" aria-hidden="true"><use href="#emblem"/></svg>' }),
+    h("h1", { class: "slogan", lang: "tr" }, h("span", {}, "Alman Liseliler için, "), h("span", {}, "Alman Liselilerden.")),
+    h("p", { class: "lede" }, "Read your school books and tap any word to see what it means."),
+    importButton(), now));
+  const wrap = h("div", { class: "wrap library" });
 
   const tabs = h("div", { class: "grades", role: "tablist", "aria-label": "Grade" });
   const panel = h("div", { id: "shelf", role: "tabpanel", class: "shelf" });
+  // A book from the admin opens through openOnline, so a replaced version is fetched.
+  const tileOf = (b) => { const o = b.source === "online" && online.find((x) => "online-" + x.id === b.id); return ownTile(b, wcount[b.id] || 0, o ? () => openOnline(o) : null); };
   const draw = (focus) => {
-    tabs.replaceChildren(...shelves.map((s) => h("button", { role: "tab", id: "grade-" + s.id, "aria-controls": "shelf", "aria-selected": String(s.id === settings.shelf), tabindex: s.id === settings.shelf ? 0 : -1,
-      onclick: () => { settings.shelf = s.id; saveSettings(); draw(true); } }, s.name)));
+    tabs.replaceChildren(...shelves.map((s) => h("button", { role: "tab", id: "grade-" + s.id, "aria-controls": "shelf", "aria-selected": String(s.id === settings.shelf), "aria-label": s.name, tabindex: s.id === settings.shelf ? 0 : -1,
+      onclick: () => { settings.shelf = s.id; saveSettings(); draw(true); } }, /^\d+/.test(s.name) ? h("b", {}, parseInt(s.name, 10) + ".") : h("span", {}, s.name))));
     panel.setAttribute("aria-labelledby", "grade-" + settings.shelf);
     if (focus) { const t = tabs.querySelector('[aria-selected="true"]'); t.focus({ preventScroll: true }); t.scrollIntoView({ block: "nearest", inline: "center" }); }
     panel.textContent = "";
-    const here = books.filter((b) => shelfOf(b) === settings.shelf);
-    const langs = ["de", "en", "tr", ...new Set(here.map((b) => b.lang).filter((l) => !["de", "en", "tr"].includes(l)))];
+    const here = books.filter((b) => b.source !== "text" && shelfOf(b) === settings.shelf);
+    const langs = ["de", "en", "tr", ...new Set([...here, ...online].map((b) => b.lang).filter((l) => !["de", "en", "tr"].includes(l)))];
     for (const lang of langs) {
       const tiles = [];
       for (const c of catalog.books.filter((x) => x.grade === settings.shelf && x.lang === lang)) {
         const mine = here.filter((b) => b.catalogId === c.id);
-        if (mine.length) tiles.push(...mine.map((b) => ownTile(b, wcount[b.id] || 0)));
+        const more = online.filter((o) => schoolBook(o.catalogId) === c && !books.some((b) => b.id === "online-" + o.id));
+        if (mine.length || more.length) tiles.push(...mine.map(tileOf), ...more.map(onlineTile));
         else tiles.push(schoolTile(c));
       }
-      tiles.push(...here.filter((b) => !b.catalogId && b.lang === lang).sort((a, b) => b.addedAt - a.addedAt).map((b) => ownTile(b, wcount[b.id] || 0)));
-      if (tiles.length) panel.append(h("section", {}, h("h2", { class: "shelf-title" }, LANG_NAMES[lang] || lang), h("div", { class: "covers" }, tiles)));
+      tiles.push(...online.filter((o) => !schoolBook(o.catalogId) && o.lang === lang && shelfOf({ shelf: o.grade }) === settings.shelf && !books.some((b) => b.id === "online-" + o.id)).map(onlineTile));
+      tiles.push(...here.filter((b) => !b.catalogId && b.lang === lang).sort((a, b) => b.addedAt - a.addedAt).map(tileOf));
+      if (tiles.length) panel.append(h("section", {}, h("h2", { class: "shelf-title " + langClass(lang) }, LANG_NAMES[lang] || lang), h("div", { class: "covers" }, tiles)));
     }
     if (!panel.children.length) {
       panel.append(h("div", { class: "empty" }, h("h2", {}, "Your own books go here"), h("p", {}, "Anything you import that isn't on a school list shows up in this tab."),
         h("div", { class: "row-actions" }, h("button", { class: "btn", onclick: async () => { location.hash = "#/read/" + await saveNewBook(finalizeBook(structuredClone(SAMPLE_BOOK)), { source: "sample" }); } }, "Try a short German story"), h("a", { class: "btn", href: "#/discover" }, "Find free classics"))));
-    } else if (settings.shelf !== "other") panel.append(h("p", { class: "fine" }, "Books with a dashed border need your own PDF, EPUB or TXT. Your file stays on this device."));
+    } else if (settings.shelf !== "other") panel.append(h("p", { class: "fine" }, "White covers need your own PDF, EPUB or TXT. Your file stays on this device."));
   };
   tabs.addEventListener("keydown", (e) => {
     const i = shelves.findIndex((s) => s.id === settings.shelf), n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: shelves.length - 1 }[e.key];
     if (n === undefined) return;
     e.preventDefault(); settings.shelf = shelves[(n + shelves.length) % shelves.length].id; saveSettings(); draw(true);
   });
-  wrap.append(tabs, panel, h("footer", { class: "site-foot" }, h("p", {}, "Unofficial student project"), h("p", {}, "Free, no ads, no tracking.")));
-  view.append(wrap);
+  hero.append(tabs);
+  wrap.append(panel, h("footer", { class: "site-foot" }, credit(), h("p", {}, "Unofficial student project"), h("p", {}, "Free, no ads, no tracking.")));
+  view.append(hero, wrap);
   draw();
+  refreshBooks().then(async (list) => { if (!list || gone) return; online = list; books = await db.getAll("books"); if (!gone) draw(); }).catch(() => {});
   const sel = tabs.querySelector('[aria-selected="true"]');
   tabs.scrollLeft = Math.max(0, sel.offsetLeft - 60);
 
@@ -337,6 +405,7 @@ async function renderLibrary() {
   window.addEventListener("dragleave", onLeave);
   window.addEventListener("drop", onDrop);
   cleanup = () => {
+    gone = true;
     window.removeEventListener("dragover", onDrag);
     window.removeEventListener("dragleave", onLeave);
     window.removeEventListener("drop", onDrop);
@@ -344,21 +413,25 @@ async function renderLibrary() {
 }
 
 function cover(b, size = "", wanted = false) {
-  return h("span", { class: `cover ${size}` + (wanted ? " wanted" : ""), style: wanted ? null : { "--cover": hueFor(b.title) }, "aria-hidden": "true" },
-    size ? (b.title || "?").slice(0, 1) : [h("span", { class: "cover-title", lang: b.lang }, b.title), h("span", { class: "cover-author" }, b.author || "")]);
+  const initial = [...(b.title || "?")][0];
+  return h("span", { class: `cover ${size} ${langClass(b.lang)}` + (wanted ? " wanted" : ""), "aria-hidden": "true" },
+    size ? initial : [h("span", { class: "cover-title", lang: b.lang }, b.title), h("span", { class: "cover-author" }, b.author || ""), h("span", { class: "lens" }, initial)]);
 }
 function schoolTile(c) {
   const ready = !!c.bundled;
   return h("div", { class: "tile-book" },
     h("button", { class: "tile-main", "aria-label": ready ? `Read ${c.title} by ${c.author}` : `Add your copy of ${c.title} by ${c.author}`, onclick: () => (ready ? openBundled(c) : pickFiles(c.id)) },
-      cover(c, "", !ready), h("span", { class: "tile-state" }, ready ? "Ready to read" : h("span", { class: "add" }, icon("plus"), "Add your copy"))),
+      cover(c, "", !ready), h("span", { class: "tile-state" }, ready ? "Ready to read" : h("span", { class: "add" }, icon("plus"), "Add copy"))),
     c.words ? h("a", { class: "tile-link", href: "#/class/" + c.id }, "Class words") : null);
 }
-function ownTile(b, saved) {
+const onlineTile = (o) => h("div", { class: "tile-book" },
+  h("button", { class: "tile-main", "aria-label": `Read ${o.title} by ${o.author}`, onclick: () => openOnline(o) }, cover(o), h("span", { class: "tile-state" }, "Ready to read")),
+  schoolBook(o.catalogId)?.words ? h("a", { class: "tile-link", href: "#/class/" + o.catalogId }, "Class words") : null);
+function ownTile(b, saved, open = null) {
   const pct = Math.round(b.progress?.percent || 0);
   const state = pct >= 99 ? "Finished" : b.lastOpenedAt ? `${pct}% read` : "Ready to read";
   return h("div", { class: "tile-book" },
-    h("a", { class: "tile-main", href: "#/read/" + encodeURIComponent(b.id), "aria-label": `Read ${b.title}. ${state}` }, cover(b),
+    h("a", { class: "tile-main", href: "#/read/" + encodeURIComponent(b.id), onclick: open && ((e) => { e.preventDefault(); open(); }), "aria-label": `Read ${b.title}. ${state}` }, cover(b),
       h("span", { class: "bar" }, h("span", { style: { width: pct + "%" } })),
       h("span", { class: "tile-state" }, state + (saved ? `, ${saved} ${saved === 1 ? "word" : "words"}` : ""))),
     schoolBook(b.catalogId)?.words ? h("a", { class: "tile-link", href: "#/class/" + b.catalogId }, "Class words") : null,
@@ -426,7 +499,7 @@ async function renderReader(id) {
   typeBtn.addEventListener("click", () => { typePanel.hidden = !typePanel.hidden; });
   const targetBtn = h("button", { class: "btn small", title: "Switch the translation language" });
   const drawTarget = () => { targetBtn.textContent = "→ " + settings.target.toUpperCase(); targetBtn.setAttribute("aria-label", `Translate into ${LANG_NAMES[settings.target]}. Tap to switch.`); };
-  targetBtn.addEventListener("click", () => { settings.target = settings.target === "tr" ? "en" : "tr"; saveSettings(); drawTarget(); closeSheet(); toast(`Translating into ${LANG_NAMES[settings.target]}`); });
+  targetBtn.addEventListener("click", () => { chooseTarget(settings.target === "tr" ? "en" : "tr"); drawTarget(); closeSheet(); toast(`Translating into ${LANG_NAMES[settings.target]}`); });
   drawTarget();
   const wordsLink = schoolBook(book.catalogId)?.words ? h("a", { class: "icon-btn", href: "#/class/" + book.catalogId, "aria-label": "Class words for this book", html: I.toc }) : null;
 
@@ -439,7 +512,7 @@ async function renderReader(id) {
 
   view.append(h("div", { class: "reader" },
     h("header", { class: "rbar" },
-      h("a", { class: "icon-btn", href: "#/library", "aria-label": "Back to library", html: I.back }),
+      h("a", { class: "icon-btn", href: book.source === "text" ? "#/texts" : "#/library", "aria-label": book.source === "text" ? "Back to texts" : "Back to library", html: I.back }),
       h("div", { class: "rtitle" }, h("strong", {}, book.title), tocSel),
       targetBtn, modeBtn, wordsLink, typeBtn, pctEl),
     typePanel,
@@ -776,13 +849,29 @@ function whyText(r) {
   return "";
 }
 
-async function openWord(word, sentence, rect, at = null) {
+async function openWord(typed, sentence, rect, at = null, choice = null) {
   const token = ++lookupToken;
-  const src = R.book.lang, tgt = settings.target;
-  const full = sentence;
+  const startAt = at, src = R.book.lang, tgt = settings.target, student = R.book.source === "text", original = sentence;
+  let word = typed, full = sentence, fix = null, meant = "";
+  // Classmates make typos, so their sentences are corrected first. Books are left as printed.
+  if (student && choice !== typed) {
+    try {
+      const c = await correct(full, src);
+      if (token !== lookupToken) return;
+      const pos = at ?? full.indexOf(typed);
+      fix = c.fixes.find((f) => f.at === pos) || null;
+      at = shift(c.fixes, pos); full = c.text;
+      if (choice) { full = full.slice(0, at) + choice + full.slice(at + (fix?.sure ? fix.to : typed).length); word = choice; }
+      else if (fix?.sure) word = fix.to;
+      if (c.text !== sentence || choice) meant = full;
+    } catch (e) { console.error(e); }
+  }
+  // "As written" was chosen: keep the word, but still offer the way back.
+  if (student && choice === typed) { fix = await fixWord(typed, src).catch(() => null); if (token !== lookupToken) return; }
+  const shown = sentence; sentence = full;
   sentence = sentence.replace(/^[–—-]\s*/, "");
   const entry = {
-    key: word.toLowerCase(), word, lemma: "", pos: "", tr: "", def: "", sentence, sentenceTr: "", uncertain: false,
+    key: typed.toLowerCase(), word, lemma: "", pos: "", tr: "", def: "", sentence, sentenceTr: "", uncertain: false,
     bookId: R.book.id, bookTitle: R.book.title, lang: src, target: tgt,
   };
   const posEl = h("span", { class: "pos" });
@@ -793,8 +882,18 @@ async function openWord(word, sentence, rect, at = null) {
   const note = h("p", { class: "source-note" });
   const notes = new Set();
   const addNote = (t) => { if (t) { notes.add(t); note.textContent = [...notes].join(". "); } };
-  body.append(mainEl, extraEl, await saveControls(() => entry),
-    h("div", { class: "ctx" }, h("p", { class: "ctx-src", lang: src }, sentence), src === tgt ? null : ctxTr), note);
+  const pick = (w, label = w) => h("button", { class: "btn small", onclick: () => openWord(typed, original, rect, startAt, w) }, label);
+  const hint = h("div", { class: "typo" });
+  const drawHint = (f) => {
+    hint.textContent = "";
+    if (word !== typed) hint.append(h("p", {}, f?.kind === "slang" ? null : f?.kind === "caps" ? "Nouns need a capital: " : "Written as ", f?.kind === "caps" ? null : h("s", { lang: src }, typed), f?.kind === "slang" ? ` is short for “${f.word}”` : f?.kind === "caps" ? h("b", { lang: src }, word) : `, probably means ${word}`));
+    const options = [...new Set([...(f?.options || []), ...(word !== typed && f?.kind === "typo" ? [typed] : [])])].filter((w) => w !== word);
+    if (f?.kind === "typo" && options.length) hint.append(h("div", { class: "typo-row" }, h("span", { class: "fine" }, word === typed ? "Did you mean" : "Or"), options.map((w) => pick(w))));
+    hint.hidden = !hint.childNodes.length;
+  };
+  drawHint(fix);
+  body.append(hint, mainEl, extraEl, await saveControls(() => entry),
+    h("div", { class: "ctx" }, h("p", { class: "ctx-src", lang: src }, shown.replace(/^[–—-]\s*/, "")), meant ? h("p", { class: "fine", lang: src }, "Corrected: " + sentence) : null, src === tgt ? null : ctxTr, aiBox(original.replace(/^[–—-]\s*/, ""), src, tgt, token, () => placeSheet(rect), (a) => { if (a.translation) entry.sentenceTr = a.translation; })), note);
   if (token !== lookupToken) return;
   placeSheet(rect);
 
@@ -805,6 +904,11 @@ async function openWord(word, sentence, rect, at = null) {
   }
 
   const offline = ["de", "en", "tr"].includes(src);
+  if (fix?.kind === "slang" && !choice) {
+    entry.tr = tgt === "tr" ? fix.slang.tr : fix.slang.en; entry.pos = posEl.textContent = "slang";
+    mainEl.replaceChildren(h("p", { class: "main-tr", lang: tgt }, entry.tr)); placeSheet(rect);
+    return;
+  }
   let found = null, failed = null;
   try {
     if (src === "de" || src === "tr") found = await lookup(word, src, full, at);
@@ -821,6 +925,8 @@ async function openWord(word, sentence, rect, at = null) {
   const inClass = await classHit(word, found?.lemma, ...(src === "en" ? englishStems(word) : []));
   if (token !== lookupToken) return;
 
+  // In a book a suggestion appears only when the word is unknown.
+  if (!student && !found && !turkish.length && offline) { const f = await fixWord(word, src).catch(() => null); if (token !== lookupToken) return; if (f?.kind === "typo") drawHint({ ...f, sure: false }); }
   mainEl.textContent = "";
   let guessed = !!found?.uncertain;
   if (found) {
@@ -904,6 +1010,35 @@ async function openPhrase(text, range) {
   if (text.length > 1200) text = text.slice(0, 1200);
   return openText(text, range, "Selection");
 }
+// The Ask AI button and its answer. Returns null where the AI isn't available.
+function aiBox(text, src, tgt, token, onLayout, onDone = () => {}) {
+  if (!aiReady(src, tgt) || text.length > AI_MAX) return null;
+  const box = h("div", { class: "ai" });
+  const ask = async () => {
+    if (!settings.aiOk) {
+      const ok = await dialog("Ask the AI?", h("div", {}, h("p", {}, "This sends the sentence over the internet to an AI at Cloudflare, which corrects and translates it. Nothing else from your device is sent with it, apart from a random number that limits how often one device can ask."), h("p", {}, "Don't use it for sentences with full names, addresses or other private things."), h("p", { class: "fine" }, "The AI can be wrong. You only see this message once.")), [{ label: "Cancel" }, { label: "Ask AI", value: "yes", class: "primary" }]);
+      if (ok !== "yes") return;
+      settings.aiOk = true; saveSettings();
+    }
+    if (token !== lookupToken) return;
+    box.replaceChildren(h("p", { class: "loading" }, "Asking the AI")); onLayout();
+    try {
+      const a = await askAI(text, src, tgt);
+      if (token !== lookupToken) return;
+      box.replaceChildren(h("p", { class: "ai-label" }, `AI answer, can be wrong. ${await aiLeft()} of ${AI_DAILY} left today.`),
+        a.corrected !== text ? h("p", { lang: src }, h("b", {}, "Corrected: "), a.corrected) : h("p", {}, "The AI found no mistakes."),
+        a.translation ? h("p", { class: "ai-tr", lang: tgt }, a.translation) : "", a.note ? h("p", { class: "fine", lang: tgt }, a.note) : "");
+      onDone(a);
+    } catch (e) {
+      if (token !== lookupToken) return;
+      box.replaceChildren(h("p", { class: "err" }, e.message), button("Try again"));
+    }
+    onLayout();
+  };
+  const button = (label) => h("button", { class: "btn small", onclick: ask }, label);
+  box.append(button("Ask AI"));
+  return box;
+}
 async function openText(text, range, label) {
   if (!R) return;
   if (range) highlightRange(range);
@@ -914,7 +1049,7 @@ async function openText(text, range, label) {
   const body = sheetFrame(h("div", { class: "sheet-title" }, h("span", { class: "label" }, label)), () => speak(text, src));
   const out = h("div", { class: "main-tr" });
   const note = h("p", { class: "source-note" });
-  body.append(h("p", { class: "ctx-src big", lang: src }, text), src === tgt ? h("p", { class: "fine" }, `This book is already in ${LANG_NAMES[tgt]}. You can change the translation language in Settings.`) : out, await saveControls(() => entry), note);
+  body.append(h("p", { class: "ctx-src big", lang: src }, text), src === tgt ? h("p", { class: "fine" }, `This book is already in ${LANG_NAMES[tgt]}. You can change the translation language in Settings.`) : out, aiBox(text, src, tgt, token, () => placeSheet(rect), (a) => { if (a.translation) { entry.tr = entry.sentenceTr = a.translation; entry.uncertain = true; } }), await saveControls(() => entry), note);
   if (token !== lookupToken) return;
   placeSheet(rect);
   if (src === tgt) return;
@@ -1032,9 +1167,14 @@ async function renderWords() {
       } }, "Delete list")
     : null;
 
+  const played = { id: wordsState.list === "All" ? "all" : "list:" + wordsState.list, cards: usable(inList.filter((w) => w.tr).map(fromSaved)) };
+  const noWords = !played.cards.length && withLists.length;
   wrap.append(
     h("div", { class: "head-row" }, h("div", {}, h("h1", {}, "Words"), h("p", { class: "lede" }, "Everything you saved, with the sentence it came from.")),
       h("div", { class: "row-actions" }, practise, exportBtn, deleteList)),
+    h("section", { class: "class-row" }, h("h2", { class: "shelf-title" }, "Word games"),
+      noWords ? h("p", {}, "You haven't saved any words yet, but you can already ", h("a", { href: "#/play/" + encodeURIComponent("class:" + withLists[0].id) }, "play with a class word list"), ".")
+        : [gameTiles(played), h("p", {}, h("a", { href: "#/play/" + encodeURIComponent(played.id) }, "Choose other words"))]),
     withLists.length ? h("section", { class: "class-row" }, h("h2", { class: "shelf-title" }, "Class word lists"), h("div", { class: "class-links" }, withLists.map((c) =>
       h("a", { class: "class-link card", href: "#/class/" + c.id }, cover(c, "tiny"), h("span", {}, h("strong", { lang: c.lang }, c.title), h("span", { class: "fine" }, shelves.find((s) => s.id === c.grade)?.name || "")))))) : null,
     h("h2", { class: "shelf-title" }, "Your words"),
@@ -1054,7 +1194,7 @@ async function renderClass(id) {
   const make = (x) => ({ id: db.uid(), key: x.w.toLowerCase(), word: x.w, lemma: "", pos: x.pos, tr: settings.target === "tr" ? x.tr : x.en, def: "", sentence: "", sentenceTr: "", uncertain: false, bookId: "class-" + id, bookTitle: c.title, lang: list.lang, target: settings.target, list: listName, addedAt: Date.now() });
   const add = async (items) => { await db.put("lists", { name: listName, createdAt: Date.now() }); await db.putMany("words", items.map(make)); };
   const missing = () => list.words.filter((x) => !have.has(x.w.toLowerCase()));
-  const addAll = h("button", { class: "btn primary" });
+  const addAll = h("button", { class: "btn" });
   const label = () => { const n = missing().length; addAll.textContent = n ? `Add ${n} words to my flashcards` : "All added"; addAll.disabled = !n; };
   const rows = h("ul", { class: "classlist" });
   const draw = () => {
@@ -1069,14 +1209,244 @@ async function renderClass(id) {
   addAll.addEventListener("click", async () => { const m = missing(); await add(m); m.forEach((x) => have.add(x.w.toLowerCase())); toast(`${m.length} words added. Practise them under Words.`); draw(); });
   view.append(h("div", { class: "wrap" },
     h("a", { class: "backlink", href: "#/words" }, icon("back"), "Words"),
-    h("div", { class: "head-row" }, h("div", {}, h("h1", { lang: c.lang }, c.title), h("p", { class: "lede" }, `${list.words.length} words for this book. This is a first draft that no teacher has checked yet.`)), addAll), rows));
+    h("div", { class: "head-row" }, h("div", {}, h("h1", { lang: c.lang }, c.title), h("p", { class: "lede" }, `${list.words.length} words for this book. This is a first draft that no teacher has checked yet.`)), h("div", { class: "row-actions" }, h("a", { class: "btn primary", href: "#/play/" + encodeURIComponent("class:" + id) }, "Play games"), addAll)), rows));
   draw();
 }
 
 // ---------------------------------------------------------------- flashcards
-async function renderPractice(listName) {
+// ---------------------------------------------------------------- texts by students
+// Stored like books (source "text"), so the reader, words, stats and backups work the same way.
+const bodyOf = (blocks) => blocks.map((b) => b.s).join("\n");
+const toBlocks = (text) => text.split("\n").map((s) => ({ h: 0, s }));
+const sharedOf = async (b) => ({ title: b.title, by: b.author, lang: b.lang, text: bodyOf((await db.get("content", b.id))?.blocks || []) });
+async function saveText(t, own) {
+  for (const b of await db.getAll("books")) if (b.source === "text" && b.title === t.title && (await sharedOf(b)).text === t.text) return b.id;
+  return saveNewBook({ title: t.title, author: t.by, lang: t.lang, blocks: toBlocks(t.text) }, { source: "text", own });
+}
+const langSelect = (value, auto) => h("select", {}, auto ? h("option", { value: "" }, "Detect automatically") : null, TEXT_LANGS.map((l) => h("option", { value: l, selected: l === value }, LANG_NAMES[l])));
+
+async function renderTexts() {
+  const texts = (await db.getAll("books")).filter((b) => b.source === "text").sort((a, b) => b.addedAt - a.addedAt);
+  const words = await db.getAll("words");
+  const paste = h("input", { placeholder: "Paste a link from a classmate", "aria-label": "Link from a classmate", autocomplete: "off" });
+  const open = () => {
+    const code = findCode(paste.value);
+    if (code) location.hash = "#/t/" + code; else { toast("That isn't a Leselupe text link.", "error"); paste.focus(); }
+  };
+  paste.addEventListener("keydown", (e) => { if (e.key === "Enter") open(); });
+  paste.addEventListener("paste", () => setTimeout(() => { if (findCode(paste.value)) open(); }));
+  const row = (b) => {
+    const mine = words.filter((w) => w.bookId === b.id), due = queue(mine).length, pct = Math.round(b.progress?.percent || 0);
+    return h("li", {},
+      h("a", { class: "text-main", href: "#/read/" + encodeURIComponent(b.id) }, cover(b, "tiny"),
+        h("span", { class: "now-text" }, h("strong", { lang: b.lang }, b.title),
+          h("span", { class: "fine" }, [b.author && `by ${b.author}`, `${b.totalWords} words`, pct >= 99 ? "finished" : pct ? `${pct}% read` : "new"].filter(Boolean).join(", ")))),
+      h("div", { class: "row-actions" },
+        h("a", { class: "btn small", href: "#/textwords/" + encodeURIComponent(b.id) }, "Words"),
+        due ? h("a", { class: "btn small", href: "#/practice//" + encodeURIComponent(b.id) }, `Practise ${due}`) : null,
+        h("button", { class: "btn small", onclick: () => shareText(b) }, "Share"),
+        h("button", { class: "icon-btn", "aria-label": `Options for ${b.title}`, html: I.more, onclick: () => textOptions(b) })));
+  };
+  view.append(h("div", { class: "wrap" },
+    h("div", { class: "head-row" }, h("div", {}, h("h1", {}, "Texts"), h("p", { class: "lede" }, "Stories, essays and poems by students. Read them, tap the words, share your own.")),
+      h("a", { class: "btn primary", href: "#/addtext" }, icon("plus"), "Add a text")),
+    h("div", { class: "search-row" }, paste, h("button", { class: "btn", onclick: open }, "Open")),
+    texts.length ? h("ul", { class: "textlist" }, texts.map(row))
+      : h("div", { class: "empty" }, h("h2", {}, "No texts yet"), h("p", {}, "Add something you wrote and send the link to your class. When they open it, they can read it here and learn its words."))));
+}
+
+async function renderAddText(id) {
+  const old = id ? await db.get("books", id) : null, now = old ? await sharedOf(old) : null;
+  const title = h("input", { maxlength: 120, value: now?.title || "" });
+  const by = h("input", { maxlength: 40, value: now ? now.by : settings.nick || "", placeholder: "Not your full name", autocomplete: "off" });
+  const lang = langSelect(now?.lang, !now);
+  const text = h("textarea", { rows: 12, spellcheck: true, value: now?.text || "", placeholder: "Write or paste the text here" });
+  const count = h("p", { class: "fine num" });
+  const recount = () => { const n = text.value.trim().length; count.textContent = `${n.toLocaleString("en")} of ${MAX_TEXT.toLocaleString("en")} characters`; count.classList.toggle("err", n > MAX_TEXT); };
+  text.addEventListener("input", recount); recount();
+  const file = h("input", { type: "file", accept: ".txt,.pdf,.epub,text/plain,application/pdf,application/epub+zip", hidden: true });
+  file.addEventListener("change", async () => {
+    const f = file.files[0]; file.value = "";
+    if (!f) return;
+    busy(`Reading ${f.name}…`);
+    try {
+      const shared = /\.txt$/i.test(f.name) ? fromFile(await f.text()) : null;
+      if (shared) { location.hash = "#/t/" + await encodeText(cleanText(shared)); return; }
+      const b = await importFile(f, (m) => busy(m));
+      text.value = bodyOf(b.blocks); if (!title.value) title.value = b.title;
+      if (TEXT_LANGS.includes(b.lang)) lang.value = b.lang;
+      recount();
+    } catch (e) { toast(e.message, "error"); } finally { busy(null); }
+  });
+  const spelling = h("div", { class: "spelling", "aria-live": "polite" });
+  const checkBtn = h("button", { class: "btn" }, "Check spelling");
+  checkBtn.addEventListener("click", async () => {
+    if (!text.value.trim()) { text.focus(); return; }
+    checkBtn.disabled = true; spelling.replaceChildren(h("p", { class: "loading" }, "Checking the spelling"));
+    try {
+      const l = lang.value || await detectLanguage(text.value);
+      const { fixes } = await correct(text.value.slice(0, MAX_TEXT), l), groups = new Map();
+      for (const f of fixes) if (f.kind !== "slang" && !groups.has(f.from)) groups.set(f.from, f);
+      const apply = (from, to) => { text.value = text.value.replace(new RegExp(`(?<![\\p{L}\\p{M}])${from.replace(/[-’']/g, "\\$&").replace(/\\(?=['’])/g, "")}(?![\\p{L}\\p{M}])`, "gu"), () => to); recount(); };
+      const draw = () => {
+        spelling.replaceChildren(groups.size ? h("p", {}, `${groups.size} possible ${groups.size === 1 ? "mistake" : "mistakes"} in ${LANG_NAMES[l]}. Tap the right word to replace it.`) : h("p", {}, `No mistakes found in ${LANG_NAMES[l]}. This only checks single words, not grammar.`),
+          h("ul", {}, [...groups].map(([from, f]) => h("li", {}, h("s", { lang: l }, from), f.options.map((w) => h("button", { class: "btn small", lang: l, onclick: () => { apply(from, w); groups.delete(from); draw(); } }, w)), h("button", { class: "btn small ghost", onclick: () => { groups.delete(from); draw(); } }, "Ignore")))));
+      };
+      draw();
+    } catch (e) { console.error(e); spelling.replaceChildren(h("p", { class: "err" }, "The dictionary isn't on this device yet. Connect to the internet and try again.")); }
+    checkBtn.disabled = false;
+  });
+  const save = async () => {
+    let t;
+    try { t = cleanText({ title: title.value, by: by.value, lang: lang.value || await detectLanguage(text.value), text: text.value }); } catch (e) { toast(e.message, "error"); text.focus(); return; }
+    settings.nick = t.by; saveSettings();
+    if (old) {
+      const blocks = toBlocks(t.text), changed = t.text !== now.text;
+      Object.assign(old, { title: t.title, author: t.by, lang: t.lang });
+      if (changed) {
+        Object.assign(old, { sections: buildSections(blocks), blockCount: blocks.length, totalWords: blocks.reduce((n, b) => n + countWords(b.s), 0), progress: { ...old.progress, block: 0, percent: 0, finishedAt: null } });
+        await db.put("content", { id, blocks });
+      }
+      await db.put("books", old);
+    } else await saveText(t, true);
+    toast(old ? "Saved" : "Added to your texts");
+    location.hash = "#/texts";
+  };
+  view.append(h("div", { class: "wrap narrow" },
+    h("a", { class: "backlink", href: "#/texts" }, icon("back"), "Texts"),
+    h("h1", {}, old ? "Edit text" : "Add a text"),
+    h("div", { class: "fields" },
+      h("label", { class: "field" }, h("span", {}, "Title"), title),
+      h("div", { class: "two" }, h("label", { class: "field" }, h("span", {}, "Nickname (optional)"), by), h("label", { class: "field" }, h("span", {}, "Language of the text"), lang)),
+      h("label", { class: "field" }, h("span", {}, "Text"), text), count, h("div", { class: "row-actions" }, checkBtn), spelling,
+      h("p", { class: "fine" }, "Only add texts you wrote yourself, or that the writer said you can share. The text stays on this device until you share it.")),
+    h("div", { class: "row-actions" }, h("button", { class: "btn primary", onclick: save }, old ? "Save" : "Add text"), old ? null : h("button", { class: "btn", onclick: () => file.click() }, "Fill in from a file"), file)));
+}
+
+// A text opened from a link: shown first, saved only when the reader wants it.
+async function renderShared(code) {
+  let t;
+  try { t = await decodeText(code); }
+  catch (e) { view.append(h("div", { class: "wrap narrow" }, h("h1", {}, "This text can't be opened"), h("p", {}, e.message), h("a", { class: "btn", href: "#/texts" }, "Go to Texts"))); return; }
+  const lines = t.text.split("\n"), start = t.text.length > 700 ? t.text.slice(0, 700).replace(/\s+\S*$/, "") + " …" : t.text;
+  view.append(h("div", { class: "wrap narrow" },
+    h("p", { class: "fine" }, "A classmate shared this text with you"),
+    h("h1", { lang: t.lang }, t.title),
+    h("p", { class: "lede" }, [t.by && `by ${t.by}`, LANG_NAMES[t.lang], `${lines.reduce((n, s) => n + countWords(s), 0)} words`].filter(Boolean).join(", ")),
+    h("div", { class: "row-actions" }, h("button", { class: "btn primary", onclick: async () => { const id = await saveText(t, false); location.replace("#/read/" + encodeURIComponent(id)); } }, "Add to my texts and read"), h("a", { class: "btn", href: "#/texts" }, "Not now")),
+    h("div", { class: "excerpt", lang: t.lang }, start.split("\n").map((s) => h("p", {}, s))),
+    h("p", { class: "fine" }, "Do you use Leselupe from your Home Screen? Copy the link you got, open Leselupe there and paste it under Texts. Safari and the Home Screen app keep separate libraries."),
+    h("p", { class: "fine" }, "Texts come straight from other students. Nobody at Leselupe checks them.")));
+}
+
+async function shareText(b) {
+  const t = await sharedOf(b), code = await encodeText(t);
+  const url = location.href.split("#")[0] + "#/t/" + code, short = code.length <= MAX_LINK;
+  const name = (t.title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "text").slice(0, 50) + ".txt";
+  const canFile = (() => { try { return !!navigator.canShare?.({ files: [new File(["x"], "x.txt", { type: "text/plain" })] }); } catch (e) { return false; } })();
+  // Safari only allows sharing and copying directly inside the tap, so each button does its own work.
+  const attempt = (job) => async () => {
+    try { await job(); } catch (e) {
+      if (e.name === "AbortError") return; // closed the share sheet
+      if (short) await dialog("Copy this link", h("textarea", { rows: 5, readOnly: true, value: url, onclick: (ev) => ev.target.select() }), [{ label: "Done", class: "primary" }]);
+      else download(name, toFile(t), "text/plain;charset=utf-8");
+    }
+  };
+  const sendFile = attempt(async () => { if (canFile) await navigator.share({ files: [new File([toFile(t)], name, { type: "text/plain" })] }); else download(name, toFile(t), "text/plain;charset=utf-8"); });
+  const copy = attempt(async () => { await navigator.clipboard.writeText(url); toast("Link copied. Send it to your classmates."); });
+  const actions = [{ label: "Cancel" }, { label: "Send as file", run: sendFile, class: short ? "" : "primary" }];
+  if (short) actions.push({ label: "Copy link", run: copy, class: navigator.share ? "" : "primary" });
+  if (short && navigator.share) actions.push({ label: "Send link", run: attempt(() => navigator.share({ title: t.title, url })), class: "primary" });
+  await dialog(`Share “${t.title}”`, h("div", { class: "fields" },
+    h("p", {}, short ? "The link contains the whole text. Anyone who has it can read the text and pass it on, and you can't take it back." : "This text is too long for a link, so it's sent as a file. Your classmate opens Texts, then Add a text, then Fill in from a file."),
+    t.by ? h("p", { class: "fine" }, `It shows the name “${t.by}”.`) : null), actions);
+}
+async function textOptions(b) {
+  const r = await dialog(b.title, h("p", { class: "fine" }, b.own ? "You added this text." : "This text came from a classmate."), [{ label: "Delete", value: "delete", class: "ghost danger" }, { label: "Cancel" }, b.own ? { label: "Edit", value: "edit", class: "primary" } : null].filter(Boolean));
+  if (r === "edit") location.hash = "#/addtext/" + encodeURIComponent(b.id);
+  if (r !== "delete") return;
+  if (await dialog("Delete this text?", h("p", {}, `“${b.title}” will be removed from this device. Saved words stay.`), [{ label: "Cancel" }, { label: "Delete text", value: "yes", class: "primary danger-fill" }]) !== "yes") return;
+  await db.del("books", b.id); await db.del("content", b.id);
+  toast(`Deleted “${b.title}”.`); route();
+}
+
+// Every word of a text that's in the dictionary, to pick the ones worth learning.
+async function renderTextWords(id) {
+  const b = await db.get("books", id), content = b && await db.get("content", id), here = location.hash;
+  if (!content) { location.hash = "#/texts"; return; }
+  const saved = new Set((await db.getAll("words")).filter((w) => w.bookId === id).map((w) => w.key));
+  const status = h("p", { class: "loading" }, "Looking up the words");
+  const rows = h("ul", { class: "classlist" });
+  const practise = h("a", { class: "btn primary", href: "#/practice//" + encodeURIComponent(id), hidden: !saved.size }, "Practise saved words");
+  view.append(h("div", { class: "wrap" },
+    h("a", { class: "backlink", href: "#/texts" }, icon("back"), "Texts"),
+    h("div", { class: "head-row" }, h("div", {}, h("h1", { lang: b.lang }, b.title), h("p", { class: "lede" }, "Tap the star next to every word you want to learn.")),
+      h("div", { class: "row-actions" }, h("a", { class: "btn", href: "#/read/" + encodeURIComponent(id) }, "Read the text"), practise)), status, rows));
+  if (b.lang === "en" && settings.target === "en") { status.className = ""; status.textContent = "This text is already in English. Choose Türkçe in Settings to see its words with a translation."; return; }
+  let list;
+  try { list = await textWords(content.blocks, b.lang, settings.target, (p) => { status.textContent = `Looking up the words, ${Math.round(p * 100)}%`; }); }
+  catch (e) { console.error(e); status.className = "err"; status.textContent = "The dictionary isn't on this device yet. Connect to the internet and try again."; return; }
+  if (location.hash !== here) return;
+  status.className = "fine"; status.textContent = list.length ? `${list.length} words, in the order they appear` : "No dictionary words were found in this text.";
+  rows.append(...list.map((x) => {
+    const key = x.typed.toLowerCase(), star = h("button", { class: "icon-btn", html: I.star });
+    const draw = () => { const on = saved.has(key); star.classList.toggle("on", on); star.disabled = on; star.setAttribute("aria-label", on ? `${x.lemma} is saved` : `Save ${x.lemma}`); };
+    star.addEventListener("click", async () => {
+      if (saved.has(key)) return;
+      saved.add(key); draw(); practise.hidden = false;
+      await db.put("words", { id: db.uid(), key, word: x.word, lemma: x.lemma === x.word ? "" : x.lemma, pos: x.pos, tr: x.tr, def: x.def, sentence: x.sentence, sentenceTr: "", uncertain: x.unsure, bookId: id, bookTitle: b.title, lang: b.lang, target: settings.target, list: "My words", addedAt: Date.now() });
+    });
+    draw();
+    return h("li", {}, h("div", { class: "cw" }, h("b", { lang: b.lang }, x.lemma), h("span", { class: "pos" }, x.fixed ? [x.pos, " written as ", h("s", { lang: b.lang }, x.fixed)] : x.pos)),
+      h("div", { class: "ct" }, h("span", {}, x.tr), h("span", { class: "fine" }, [x.inEnglish ? "English only" : "", x.unsure ? "best guess" : ""].filter(Boolean).join(", "))), star);
+  }));
+}
+
+// ---------------------------------------------------------------- word games
+// A set is "all", "list:<name>", "book:<id>" or "class:<school book>"; class lists can be played without saving them first.
+async function gameSets() {
+  const words = (await db.getAll("words")).filter((w) => w.tr), books = await db.getAll("books"), out = [];
+  const add = (id, name, group, cards, extra = {}) => { const u = usable(cards); if (u.length) out.push({ id, name, group, cards: u, ...extra }); };
+  add("all", "All my words", "Your words", words.map(fromSaved));
+  for (const n of await listNames()) add("list:" + n, n, "Your lists", words.filter((w) => w.list === n).map(fromSaved), { list: n });
+  for (const b of books) add("book:" + b.id, b.title, "Words from a book", words.filter((w) => w.bookId === b.id).map(fromSaved));
+  for (const c of catalog.books.filter((c) => c.words)) {
+    const l = await classList(c.id);
+    if (l) add("class:" + c.id, c.title, "Class word lists", l.words.map((x) => fromClass(x, l.lang, settings.target)));
+  }
+  return out;
+}
+// Quiz and Match need four words that share a language, for the wrong answers.
+const groupsOfFour = (cards) => { const n = {}; for (const c of cards) n[c.lang + c.target] = (n[c.lang + c.target] || 0) + 1; return cards.filter((c) => n[c.lang + c.target] >= 4); };
+const gameCards = (game, set) => (game.min > 1 ? groupsOfFour(set.cards) : set.cards);
+function gameTiles(set) {
+  return h("div", { class: "games" }, GAMES.map((g) => {
+    const ok = gameCards(g, set).length >= g.min;
+    return h(ok ? "a" : "div", { class: "game-card" + (ok ? "" : " off"), href: ok ? `#/play/${encodeURIComponent(set.id)}/${g.id}` : null },
+      h("strong", {}, g.name), h("span", {}, ok ? g.text : `Needs at least ${g.min} words.`));
+  }));
+}
+async function renderPlay(setId, gameId) {
+  const sets = await gameSets(), set = sets.find((s) => s.id === setId) || sets[0], game = GAMES.find((g) => g.id === gameId);
+  if (!set) { view.append(h("div", { class: "wrap" }, h("h1", {}, "Word games"), h("p", { class: "error" }, "The words couldn't be loaded. Connect to the internet and try again."))); return; }
+  if (game && set.id === setId && gameCards(game, set).length >= game.min) {
+    play(game.id, gameCards(game, set), set, { h, icon, speak, view, closeIcon: I.close, speakIcon: I.speak, langNames: LANG_NAMES, setCleanup: (f) => { cleanup = f; } });
+    return;
+  }
+  const groups = [...new Set(sets.map((s) => s.group))];
+  const pick = h("select", { "aria-label": "Words to play with", onchange: (e) => { location.replace("#/play/" + encodeURIComponent(e.target.value)); } },
+    groups.map((g) => h("optgroup", { label: g }, sets.filter((s) => s.group === g).map((s) => h("option", { value: s.id, selected: s === set }, `${s.name} (${s.cards.length})`)))));
+  view.append(h("div", { class: "wrap" },
+    h("a", { class: "backlink", href: "#/words" }, icon("back"), "Words"),
+    h("h1", {}, "Word games"),
+    h("label", { class: "field game-set" }, h("span", {}, "Play with"), pick),
+    gameTiles(set),
+    set.group !== "Class word lists" ? h("p", { class: "fine" }, "Writing a word correctly in Type also counts for its flashcard.") : null));
+}
+async function renderPractice(listName, bookId = "") {
   const all = await db.getAll("words");
-  const pool = all.filter((w) => !listName || w.list === listName);
+  const pool = all.filter((w) => (!listName || w.list === listName) && (!bookId || w.bookId === bookId));
+  const back = bookId ? "#/texts" : "#/words";
   const cards = queue(pool);
   const total = cards.length;
   let done = 0, again = 0;
@@ -1091,13 +1461,13 @@ async function renderPractice(listName) {
       h("h1", {}, total ? "Done for now" : pool.length ? "Nothing to practise today" : "No flashcards yet"),
       h("p", { class: "lede" }, total ? `You went through ${total} ${total === 1 ? "card" : "cards"}${again ? ` and repeated ${again}` : ""}.` : pool.length ? "Your words are all up to date." : "Save words while you read, or add a class list."),
       next ? h("p", { class: "fine" }, `Next cards ${when <= 1 ? "tomorrow" : `in ${when} days`}.`) : null,
-      h("div", { class: "row-actions" }, more ? h("button", { class: "btn primary", onclick: route }, `Practise ${more} more`) : null, h("a", { class: "btn" + (more ? "" : " primary"), href: "#/words" }, "Back to words"))));
+      h("div", { class: "row-actions" }, more ? h("button", { class: "btn primary", onclick: route }, `Practise ${more} more`) : null, h("a", { class: "btn" + (more ? "" : " primary"), href: back }, bookId ? "Back to texts" : "Back to words"))));
   };
   const step = () => {
     const w = cards[0];
     if (!w) { finish(); return; }
     wrap.textContent = "";
-    const back = h("div", { class: "fc-back", hidden: true },
+    const answer = h("div", { class: "fc-back", hidden: true },
       h("p", { class: "fc-tr", lang: w.target }, w.tr),
       w.lemma ? h("p", { class: "fine" }, "Base form: ", h("b", { lang: w.lang }, w.lemma)) : null,
       w.uncertain ? h("p", { class: "unsure" }, "Saved as a best guess") : null,
@@ -1113,12 +1483,12 @@ async function renderPractice(listName) {
     const preview = (g) => { const n = schedule(w.srs, g).ivl; return n === 1 ? "tomorrow" : `in ${n} days`; };
     const g = (v, label, sub) => h("button", { class: "btn grade " + v, onclick: () => grade(v) }, h("span", {}, label), h("small", {}, sub));
     const grades = h("div", { class: "grades-row", hidden: true }, g("again", "Again", "soon"), g("good", "Knew it", preview("good")), g("easy", "Easy", preview("easy")));
-    const reveal = () => { back.hidden = false; show.hidden = true; grades.hidden = false; grades.children[1].focus({ preventScroll: true }); };
+    const reveal = () => { answer.hidden = false; show.hidden = true; grades.hidden = false; grades.children[1].focus({ preventScroll: true }); };
     wrap.append(
-      h("div", { class: "fc-top" }, h("a", { class: "icon-btn", href: "#/words", "aria-label": "Stop practising", html: I.close }), h("div", { class: "bar", role: "progressbar", "aria-label": "Cards done", "aria-valuemin": 0, "aria-valuemax": total, "aria-valuenow": done }, h("span", { style: { width: (done / total) * 100 + "%" } })), h("span", { class: "num fine" }, `${done} of ${total}`)),
+      h("div", { class: "fc-top" }, h("a", { class: "icon-btn", href: back, "aria-label": "Stop practising", html: I.close }), h("div", { class: "bar", role: "progressbar", "aria-label": "Cards done", "aria-valuemin": 0, "aria-valuemax": total, "aria-valuenow": done }, h("span", { style: { width: (done / total) * 100 + "%" } })), h("span", { class: "num fine" }, `${done} of ${total}`)),
       h("div", { class: "flashcard card" },
         h("div", { class: "fc-front" }, h("p", { class: "fc-word" + (w.word.length > 40 ? " long" : ""), lang: w.lang }, w.word), h("button", { class: "icon-btn", "aria-label": "Read aloud", html: I.speak, onclick: () => speak(w.word, w.lang) })),
-        w.sentence && w.sentence !== w.word ? h("p", { class: "fc-sent", lang: w.lang }, w.sentence) : null, back),
+        h("div", { class: "fc-lines" }, w.sentence && w.sentence !== w.word ? h("p", { class: "fc-sent", lang: w.lang }, w.sentence) : null, answer)),
       show, grades);
     show.focus({ preventScroll: true });
   };
@@ -1250,7 +1620,7 @@ async function renderDiscover() {
         }
       });
       results.append(h("article", { class: "result card" },
-        h("div", { class: "spine sm", style: { background: hueFor(it.title || "") } }, h("span", {}, (it.title || "?").slice(0, 1))),
+        cover({ title: it.title, lang: it.languages?.[0] }, "tiny"),
         h("div", { class: "result-body" },
           h("h3", {}, it.title),
           authors ? h("p", { class: "book-author" }, authors) : null,
@@ -1274,26 +1644,26 @@ async function renderSettings() {
 
   const targetGroup = h("fieldset", { class: "card pad" }, h("legend", {}, "Translate into"),
     h("div", { class: "radios" },
-      radio("target", "en", "English", settings.target, () => { settings.target = "en"; saveSettings(); route(); }),
-      radio("target", "tr", "Türkçe", settings.target, () => { settings.target = "tr"; saveSettings(); route(); })),
+      radio("target", "tr", "Türkçe", settings.target, () => { chooseTarget("tr"); route(); }),
+      radio("target", "en", "English", settings.target, () => { chooseTarget("en"); route(); })),
     check("Translate the whole sentence when I tap a word", !!settings.autoSentence, (v) => { settings.autoSentence = v; saveSettings(); }));
 
   // ---- offline downloads
-  const dl = (title, about, have, run) => {
+  const dl = (title, about, have, run, busyNow = false) => {
     const state = h("span", { class: "chip" }), btn = h("button", { class: "btn small" }, "Download");
     const set = (ok) => { state.textContent = ok ? "On this device" : "Not downloaded"; state.classList.toggle("ok", ok); btn.hidden = ok; };
-    have().then(set).catch(() => set(false));
     btn.addEventListener("click", async () => {
       btn.disabled = true;
       try { await run((t) => { state.textContent = t; }); requestPersist(); set(true); } catch (e) { console.error(e); set(false); toast("The download stopped. Check your connection and try again.", "error"); }
       btn.disabled = false;
     });
+    if (busyNow) { state.textContent = "Downloading…"; btn.click(); } else have().then(set).catch(() => set(false));
     return h("div", { class: "dl" }, h("div", {}, h("b", {}, title), h("p", { class: "fine" }, about)), h("div", { class: "dl-side" }, state, btn));
   };
   const pairs = settings.target === "tr" ? [["de", "tr", "German to Turkish", 40], ["en", "tr", "English to Turkish", 15]] : [["de", "en", "German to English", 25], ["tr", "en", "Turkish to English", 15]];
   const offline = h("fieldset", { class: "card pad" }, h("legend", {}, "Offline"),
     h("p", { class: "fine" }, "Everything here runs on your device. Nothing you read is sent anywhere."),
-    dl("Dictionary", "Word meanings for German, Turkish and English. About 11 MB to download.", async () => (await storedShare()) >= 1, (say) => downloadAll((n, t) => say(`${Math.round((n / t) * 100)}%`))),
+    dl("Dictionary", "Word meanings for German, Turkish and English. About 11 MB. It downloads by itself the first time you open Leselupe.", async () => (await storedShare()) >= 1, (say) => downloadAll((n, t) => say(`${Math.round((n / t) * 100)}%`)), downloading()),
     pairs.map(([a, b, name, mb]) => dl(`${name} sentences`, `About ${mb} MB to download.`, async () => (await engine.missingMB(a, b)) === 0, async (say) => { say("Downloading…"); await engine.prepare(a, b); })));
 
   const used = await onlineCharsToday();
@@ -1325,7 +1695,7 @@ async function renderSettings() {
       const n = (s) => (data[s] || []).length;
       if (await dialog("Restore this backup?", h("p", {}, `It has ${n("books")} books and ${n("words")} saved words. Anything on this device with the same entry is replaced; the rest stays.`), [{ label: "Cancel" }, { label: "Restore", value: "yes", class: "primary" }]) !== "yes") return;
       for (const s of STORES) if (data[s]) await db.putMany(s, data[s]);
-      if (data.settings && typeof data.settings === "object") { const { email: _, online: __, ...rest } = data.settings; settings = { ...settings, ...rest }; saveSettings(); }
+      if (data.settings && typeof data.settings === "object") { const { email: _, online: __, aiOk: ___, ...rest } = data.settings; settings = { ...settings, ...rest }; saveSettings(); }
       toast("Backup restored");
       route();
     } catch (e) { toast(e.message, "error"); }
@@ -1348,6 +1718,7 @@ async function renderSettings() {
 
   const link = (href, t) => h("a", { href, target: "_blank", rel: "noopener" }, t);
   const about = h("section", { class: "card pad about" }, h("h2", {}, "About"),
+    credit(), BOOKS_URL ? h("p", {}, h("a", { href: "#/admin" }, "Admin")) : null,
     h("p", {}, "Leselupe is an unofficial student project. It's free, with no ads and no tracking."),
     h("p", { class: "fine" }, "Dictionary: ", link("https://en.wiktionary.org", "Wiktionary"), " via ", link("https://kaikki.org", "kaikki.org"), " (CC BY-SA), ", link("https://freedict.org", "FreeDict"), " (GPL). Sentence translation: ", link("https://github.com/mozilla/translations", "Mozilla"), " (MPL 2.0). Free books: ", link("https://www.gutenberg.org", "Project Gutenberg"), "."));
 
@@ -1374,4 +1745,15 @@ window.addEventListener("hashchange", route);
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
   route();
+  // After the first screen is up, so it doesn't slow the app down. Tries again when the connection is back.
+  const getDictionary = async () => {
+    try {
+      const had = await storedShare() >= 1;
+      if (!await autoDownload()) return;
+      window.removeEventListener("online", getDictionary);
+      if (!had && location.hash === "#/settings") route(); // show the new state
+    } catch (e) { /* tried again when the connection is back or the app is reopened */ }
+  };
+  window.addEventListener("online", getDictionary);
+  setTimeout(getDictionary, 1500);
 })();

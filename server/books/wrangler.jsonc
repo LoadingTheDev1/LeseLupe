@@ -1,0 +1,10 @@
+{
+  // The server for books that everyone sees. See "Admin page" in README.md for the setup.
+  "name": "leselupe-books",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": { "enabled": false },
+  "d1_databases": [{ "binding": "DB", "database_name": "leselupe-books", "database_id": "768a4f90-8d05-48f4-abb1-dd86076e9c65" }],
+  "ratelimits": [{ "name": "LOGIN", "namespace_id": "7303", "simple": { "limit": 5, "period": 60 } }]
+}

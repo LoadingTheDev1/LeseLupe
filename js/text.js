@@ -79,6 +79,8 @@ const STOP = {
 };
 const STOPSETS = Object.fromEntries(Object.entries(STOP).map(([k, v]) => [k, new Set(v.split(" "))]));
 
+export const isStopword = (w, lang) => !!STOPSETS[lang]?.has(w);
+
 export function guessLanguage(sample) {
   const words = (sample.toLowerCase().match(WORD_RE) || []).slice(0, 4000);
   let best = "de", bestScore = -1;

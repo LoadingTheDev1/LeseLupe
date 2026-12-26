@@ -4,3 +4,5 @@
 fixtures/
 .claude/
 node_modules/
+.wrangler/
+.dev.vars

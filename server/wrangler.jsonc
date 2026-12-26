@@ -1,0 +1,14 @@
+{
+  // The Ask AI server. Deploy from this folder with: npx wrangler@4.60.0 deploy
+  "name": "leselupe-ai",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": { "enabled": false }, // no logs of students' sentences
+  "ai": { "binding": "AI" },
+  "ratelimits": [
+    { "name": "PER_DEVICE", "namespace_id": "7301", "simple": { "limit": 8, "period": 60 } },
+    // The whole school may share one address, so this one is generous.
+    { "name": "PER_NETWORK", "namespace_id": "7302", "simple": { "limit": 90, "period": 60 } }
+  ]
+}
