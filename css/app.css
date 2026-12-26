@@ -608,3 +608,5 @@ body.reading .toasts { bottom: 72px; }
 .admin-choice input { flex: none; width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--accent); }
 .admin-sample > div { padding: 12px 0; border-top: 1px solid var(--line); font-family: var(--serif); line-height: 1.55; overflow-wrap: anywhere; }
 .admin-sample p { margin: 0 0 8px; } .admin-sample .head { font-weight: 700; }
+.admin-grades { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+.admin-row .admin-on { font-size: 0.875rem; font-weight: 600; color: var(--accent); }

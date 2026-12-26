@@ -183,7 +183,7 @@ async function route() {
     else if (name === "textwords" && parts[1]) await renderTextWords(decodeURIComponent(parts[1]));
     else if (name === "t") await renderShared(parts[1] || "");
     else if (name === "play") await renderPlay(decodeURIComponent(parts[1] || "all"), parts[2] || "");
-    else if (name === "admin") await renderAdmin({ h, view, dialog, toast, busy, catalog, shelves, langNames: LANG_NAMES });
+    else if (name === "admin") await renderAdmin({ h, view, dialog, toast, busy, catalog, shelves, langNames: LANG_NAMES, shelf: settings.shelf });
     else if (name === "stats") await renderStats();
     else if (name === "settings") await renderSettings();
     else await renderLibrary();
