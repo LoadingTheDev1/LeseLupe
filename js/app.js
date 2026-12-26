@@ -125,7 +125,7 @@ let settings = {
   tapMode: "word",
   lastList: "My words",
   zoom: "page", // real pages: "page" = the whole page fits the screen, 1 = as wide as the screen
-  autoSentence: false, // sentence translation in the word popup is a button unless turned on
+  sentenceToo: true, // a tapped word also gets its sentence translated, once the translator is on the device
 };
 async function loadSettings() {
   const s = await db.kvGet("settings").catch(() => null);
@@ -157,6 +157,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
+const APP = "leselupe-v15"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, "Made by ", h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1095,8 +1096,8 @@ async function openWord(typed, sentence, rect, at = null, choice = null) {
 
   if (src !== tgt) {
     const show = () => translateInto(ctxTr, sentence, src, tgt, token, (r) => { entry.sentenceTr = r.text; addNote(engineNote(r.engine)); }, () => placeSheet(rect));
-    if (settings.autoSentence) show();
-    else ctxTr.append(h("button", { class: "btn small ctx-btn", onclick: show }, "Translate sentence"));
+    ctxTr.append(h("button", { class: "btn small ctx-btn", onclick: show }, "Translate sentence"));
+    if (settings.sentenceToo) engine.missingMB(src, tgt).then((mb) => { if (mb === 0 && token === lookupToken && !ctxTr.run) show(); }).catch(() => {});
   }
 
   const offline = ["de", "en", "tr"].includes(src);
@@ -1824,7 +1825,7 @@ async function renderSettings() {
     h("div", { class: "radios" },
       radio("target", "tr", "Türkçe", settings.target, () => { chooseTarget("tr"); route(); }),
       radio("target", "en", "English", settings.target, () => { chooseTarget("en"); route(); })),
-    check("Translate the whole sentence when I tap a word", !!settings.autoSentence, (v) => { settings.autoSentence = v; saveSettings(); }));
+    check("Translate the whole sentence when I tap a word", !!settings.sentenceToo, (v) => { settings.sentenceToo = v; saveSettings(); }));
 
   // ---- offline downloads
   const dl = (title, about, have, run, busyNow = false) => {
@@ -1903,6 +1904,7 @@ async function renderSettings() {
   const about = h("section", { class: "card pad about" }, h("h2", {}, "About"),
     credit(), BOOKS_URL ? h("p", {}, h("a", { href: "#/admin" }, "Admin")) : null,
     h("p", {}, "Leselupe is an unofficial student project. It's free, with no ads and no tracking."),
+    h("p", { class: "fine" }, `Version ${APP.replace(/\D/g, "")}`),
     h("p", { class: "fine" }, "Dictionary: ", link("https://en.wiktionary.org", "Wiktionary"), " via ", link("https://kaikki.org", "kaikki.org"), " (CC BY-SA), ", link("https://freedict.org", "FreeDict"), " (GPL). Sentence translation: ", link("https://github.com/mozilla/translations", "Mozilla"), " (MPL 2.0). Free books: ", link("https://www.gutenberg.org", "Project Gutenberg"), "."));
 
   wrap.append(h("h1", {}, "Settings"), targetGroup, offline, lookGroup, dataGroup, installGroup, online, about);
@@ -1925,7 +1927,20 @@ window.addEventListener("hashchange", route);
 (async function start() {
   await Promise.all([loadSettings(), loadCatalog()]);
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    const sw = navigator.serviceWorker;
+    sw.register("./sw.js").catch(() => {});
+    // An app on the Home Screen can stay open for days, so it looks for a new version whenever it is opened again.
+    let outdated = false;
+    const refresh = async () => {
+      if (!outdated || !["", "library", "read", "settings"].includes(location.hash.replace(/^#\/?/, "").split("/")[0])) return;
+      if (!sheet.hidden || !$("#busy").hidden || document.querySelector("dialog[open]") || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
+      outdated = false;
+      await flushProgress();
+      location.reload();
+    };
+    sw.addEventListener("controllerchange", async () => { const num = (k) => +(/^leselupe-v(\d+)$/.exec(k)?.[1] || 0); outdated = Math.max(0, ...(await caches.keys()).map(num)) > num(APP); refresh(); }); // the old files can still be there
+    window.addEventListener("hashchange", () => setTimeout(refresh, 300));
+    document.addEventListener("visibilitychange", async () => { if (!document.hidden) { (await sw.getRegistration())?.update().catch(() => {}); refresh(); } });
   }
   route();
   // After the first screen is up, so it doesn't slow the app down. Tries again when the connection is back.

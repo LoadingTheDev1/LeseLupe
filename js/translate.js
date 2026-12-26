@@ -140,7 +140,7 @@ export async function translate(text, src, tgt, settings, { online = settings.on
     try {
       const out = await engine.translate(text, src, tgt);
       result = { text: out.text, engine: "device", uncertain: out.uncertain };
-    } catch (e) { console.error(e); lastErr = new Error(navigator.onLine ? "On-device translation didn't start on this device." : "The translation files aren't on this device yet. Connect to the internet once to download them."); }
+    } catch (e) { console.error(e); lastErr = new Error(navigator.onLine ? `The translator didn't start on this device (${String(e?.message || e).slice(0, 120)}).` : "The translation files aren't on this device yet. Connect to the internet once to download them."); }
   }
   if (!result && "Translator" in self) {
     const out = await onDeviceTranslate(text, src, tgt, false).catch(() => null);
