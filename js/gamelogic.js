@@ -1,4 +1,5 @@
 // The rules of the word games, without any screen code (tested by tools/test-games.mjs).
+import { T } from "./i18n.js";
 import { distance } from "./spell.js";
 import { lower } from "./dictkey.js";
 
@@ -52,4 +53,4 @@ export function judge(typed, card) {
   if (eq(x, y)) return card.lang === "de" && b !== y ? "article" : "right";
   return y.length > 3 && distance(x, y, 2) <= (y.length > 7 ? 1.3 : .9) ? "almost" : "wrong";
 }
-export const clock = (ms) => { const t = Math.floor(ms / 100); return t < 600 ? `${Math.floor(t / 10)}.${t % 10} s` : `${Math.floor(t / 600)}:${String(Math.floor(t / 10) % 60).padStart(2, "0")} min`; };
+export const clock = (ms) => { const t = Math.floor(ms / 100); return t < 600 ? `${Math.floor(t / 10)}.${t % 10}${T(" s")}` : `${Math.floor(t / 600)}:${String(Math.floor(t / 10) % 60).padStart(2, "0")}${T(" min")}`; };

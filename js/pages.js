@@ -1,4 +1,5 @@
 // The real pages of a PDF. Only the open pages and their neighbours are drawn, so long books don't fill the memory.
+import { T } from "./i18n.js";
 export async function openPdf(bytes) {
   const pdfjs = await import("../vendor/pdf.min.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdf.worker.min.mjs", import.meta.url).href;
@@ -34,7 +35,7 @@ export async function loadPages(bytes, { onDrawn = () => {}, onShape = () => {} 
   for (let n = 1; n <= doc.numPages; n++) {
     const el = document.createElement("div");
     el.className = "pdf-page"; el.dataset.i = String(n - 1);
-    el.setAttribute("role", "img"); el.setAttribute("aria-label", `Page ${n} of ${doc.numPages}`);
+    el.setAttribute("role", "img"); el.setAttribute("aria-label", T("Page {0} of {1}", n, doc.numPages));
     slots.push({ el, n, ratio: first.width / first.height, want: false, task: null, canvas: null, drawn: 0, failed: false });
   }
   const drop = (s) => { s.want = false; s.task?.cancel(); if (s.canvas) { free(s.canvas); s.canvas = null; s.drawn = 0; } };
@@ -53,7 +54,7 @@ export async function loadPages(bytes, { onDrawn = () => {}, onShape = () => {} 
       if (s.canvas) free(s.canvas);
       s.canvas = canvas; s.drawn = w; s.el.prepend(canvas); onDrawn(s.n - 1);
     } catch (e) {
-      if (e?.name !== "RenderingCancelledException" && !closed) { console.error(e); s.failed = true; s.el.textContent = "This page can't be shown."; }
+      if (e?.name !== "RenderingCancelledException" && !closed) { console.error(e); s.failed = true; s.el.textContent = T("This page can't be shown."); }
     }
   }
   return {

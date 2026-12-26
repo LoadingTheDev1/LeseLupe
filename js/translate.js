@@ -5,15 +5,19 @@
 //  3. MyMemory (online, daily limit), only if the reader allowed it in Settings
 // Words come from the offline dictionary (dictionary.js); the Wiktionary lookup here covers other languages.
 // Every result is cached on the device, so tapping the same thing again costs nothing.
+import { T } from "./i18n.js";
 import * as db from "./db.js";
 import * as engine from "./engine.js";
 import { translateOnline, BOOKS_URL } from "./online.js";
 import { sentenceKey } from "./text.js";
 
-export const LANG_NAMES = {
+// Read when shown, so the names follow the language of the site.
+const LANGS = {
   de: "German", en: "English", tr: "Turkish", fr: "French", es: "Spanish", it: "Italian",
   nl: "Dutch", pt: "Portuguese", pl: "Polish", sv: "Swedish",
 };
+export const LANG_NAMES = {};
+for (const [k, name] of Object.entries(LANGS)) Object.defineProperty(LANG_NAMES, k, { enumerable: true, get: () => T(name) });
 
 async function cached(key, compute) {
   try {
@@ -113,14 +117,14 @@ async function myMemoryTranslate(text, src, tgt, email) {
     let url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(piece)}&langpair=${src}|${tgt}`;
     if (email) url += `&de=${encodeURIComponent(email)}`;
     const res = await fetch(url);
-    if (res.status === 429) throw new QuotaError("Today's free online translations are used up.");
-    if (!res.ok) throw new Error("The online translator didn't answer.");
+    if (res.status === 429) throw new QuotaError(T("Today's free online translations are used up."));
+    if (!res.ok) throw new Error(T("The online translator didn't answer."));
     const j = await res.json();
     const out = j?.responseData?.translatedText || "";
     if (/MYMEMORY WARNING|USED ALL AVAILABLE FREE/i.test(out) || String(j.responseStatus) === "429") {
-      throw new QuotaError("Today's free online translations are used up.");
+      throw new QuotaError(T("Today's free online translations are used up."));
     }
-    if (String(j.responseStatus) !== "200") throw new Error(j.responseDetails || "The online translator returned an error.");
+    if (String(j.responseStatus) !== "200") throw new Error(j.responseDetails || T("The online translator returned an error."));
     parts.push(decodeEntities(out));
     addChars(piece.length).catch(() => {});
   }
@@ -167,7 +171,7 @@ export async function translate(text, src, tgt, settings, { online = settings.on
     try {
       const out = await engine.translate(text, src, tgt);
       result = { text: out.text, engine: "device", uncertain: out.uncertain };
-    } catch (e) { console.error(e); lastErr = new Error(navigator.onLine ? `The translator didn't start on this device (${String(e?.message || e).slice(0, 120)}).` : "The translation files aren't on this device yet. Connect to the internet once to download them."); }
+    } catch (e) { console.error(e); lastErr = new Error(navigator.onLine ? T("The translator didn't start on this device ({0}).", String(e?.message || e).slice(0, 120)) : T("The translation files aren't on this device yet. Connect to the internet once to download them.")); }
   }
   if (!result && "Translator" in self) {
     const out = await onDeviceTranslate(text, src, tgt, false).catch(() => null);
@@ -178,7 +182,7 @@ export async function translate(text, src, tgt, settings, { online = settings.on
   }
   if (!result) {
     if (mb && !lastErr) throw new NeedsDownload(mb);
-    throw lastErr || new Error("There is no on-device translation for this language. You can allow online translation in Settings.");
+    throw lastErr || new Error(T("There is no on-device translation for this language. You can allow online translation in Settings."));
   }
   db.put("cache", { k: key, v: result, t: Date.now() }).catch(() => {});
   return result;
@@ -200,7 +204,7 @@ async function wiktionaryRaw(word) {
   return cached(`w|${word}`, async () => {
     const res = await fetch(`https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(word)}?redirect=true`);
     if (res.status === 404) return {};
-    if (!res.ok) throw new Error("Wiktionary didn't answer.");
+    if (!res.ok) throw new Error(T("Wiktionary didn't answer."));
     return res.json();
   });
 }

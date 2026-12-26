@@ -1,7 +1,7 @@
 {
   "name": "Leselupe",
   "short_name": "Leselupe",
-  "description": "Read school books and tap any word to see its meaning. Unofficial student project.",
+  "description": "Okul kitaplarını oku, bilmediğin kelimeye dokun, anlamı çıksın. Resmî olmayan öğrenci projesi.",
   "id": "./",
   "start_url": "./#/library",
   "scope": "./",
@@ -9,7 +9,7 @@
   "orientation": "any",
   "background_color": "#004296",
   "theme_color": "#004296",
-  "lang": "en",
+  "lang": "tr",
   "categories": ["books", "education"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

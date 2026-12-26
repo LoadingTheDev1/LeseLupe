@@ -13,6 +13,7 @@ Unofficial student project. No ads, no payments, no tracking, no accounts.
 ## What it does
 
 - **Library**: one tab per grade (Hazırlık to 12. Sınıf) with the books on the school list. Import your own PDF, EPUB or TXT and it goes to the right tab. *Emilia Galotti* and *Der zerbrochne Krug* are included because they're in the public domain.
+- **Site language**: Turkish by default, English in Settings. The English text in the code is the key; the Turkish text is in `js/i18n.js`. `node tools/test-i18n.mjs` finds texts without a Turkish version.
 - **Tap a word**: base form, meanings in Turkish (the default) or English, separable verbs (*geht … ab → abgehen*), compound words and Turkish endings. Uncertain results are marked as a best guess.
 - **Typos**: if a word is unknown, the dictionary suggests what may be meant. The text of a book is never changed.
 - **Translate a sentence**: on the device, after one download of 15 to 40 MB.

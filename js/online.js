@@ -1,4 +1,5 @@
 // Books the admin puts online for everyone (server/books/worker.js), and the calls the admin page makes.
+import { T } from "./i18n.js";
 import * as db from "./db.js";
 // For tests on this computer: localStorage["leselupe-books"] = "http://localhost:8788"
 const local = globalThis.location?.hostname === "localhost" && globalThis.localStorage?.getItem("leselupe-books");
@@ -16,22 +17,22 @@ async function call(method, path, body, token) {
   try {
     res = await fetch(BOOKS_URL + path, { method, headers: { ...(body ? { "Content-Type": typeof body === "string" ? "text/plain" : "application/json" } : {}), ...(token ? { Authorization: "Bearer " + token } : {}) }, body: typeof body === "string" ? body : body && JSON.stringify(body), referrerPolicy: "no-referrer", signal: AbortSignal.timeout(body?.data || typeof body === "string" || path.startsWith("/part/") ? 120000 : 30000) });
     data = await res.json();
-  } catch (e) { throw Object.assign(new Error("The book server couldn't be reached. Check your connection and try again."), { code: "offline" }); }
-  if (!res.ok) throw Object.assign(new Error(SAY[data?.error] || "The server couldn't do that. Try again."), { code: data?.error });
+  } catch (e) { throw Object.assign(new Error(T("The book server couldn't be reached. Check your connection and try again.")), { code: "offline" }); }
+  if (!res.ok) throw Object.assign(new Error((SAY[data?.error] && T(SAY[data.error])) || T("The server couldn't do that. Try again.")), { code: data?.error });
   return data;
 }
 
 const b64 = (u) => { let s = ""; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
 const through = async (data, T) => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(T)).arrayBuffer());
 export async function pack(content) {
-  if (typeof CompressionStream === "undefined") throw new Error("Update your browser to put books online.");
+  if (typeof CompressionStream === "undefined") throw new Error(T("Update your browser to put books online."));
   return b64(await through(new TextEncoder().encode(JSON.stringify(content)), new CompressionStream("gzip")));
 }
 export async function unpack(data, mayBeEmpty = false) {
-  if (typeof DecompressionStream === "undefined") throw new Error("Update your browser to open this book.");
+  if (typeof DecompressionStream === "undefined") throw new Error(T("Update your browser to open this book."));
   const c = JSON.parse(new TextDecoder().decode(await through(Uint8Array.from(atob(data), (x) => x.charCodeAt(0)), new DecompressionStream("gzip"))));
   const blocks = c.blocks.filter((b) => typeof b?.s === "string").map((b) => ({ h: b.h ? 1 : 0, s: b.s }));
-  if (!blocks.length && !mayBeEmpty) throw new Error("This book is empty.");
+  if (!blocks.length && !mayBeEmpty) throw new Error(T("This book is empty."));
   return blocks;
 }
 
@@ -70,7 +71,7 @@ export async function fetchBook(id, onProgress = () => {}) {
     onProgress(++done / r.parts);
   });
   const pdf = await new Blob(pieces).arrayBuffer();
-  if (pdf.byteLength !== r.bytes) throw new Error("The book didn't arrive complete. Try again.");
+  if (pdf.byteLength !== r.bytes) throw new Error(T("The book didn't arrive complete. Try again."));
   return { blocks, version: r.version, pdf, pageCount: r.pages };
 }
 
@@ -81,7 +82,7 @@ export async function translateOnline(text, from, to) {
   const stop = AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined;
   const res = await fetch(BOOKS_URL + "/translate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, from, to, device }), signal: stop });
   const data = await res.json();
-  if (!res.ok || !data.text?.trim()) throw Object.assign(new Error("The online translator isn't available right now."), { code: data.error || "server" });
+  if (!res.ok || !data.text?.trim()) throw Object.assign(new Error(T("The online translator isn't available right now.")), { code: data.error || "server" });
   return data.text;
 }
 
@@ -99,7 +100,7 @@ export const publish = (book) => asAdmin("POST", "/book", book);
 export const takeOffline = (id) => asAdmin("DELETE", "/book/" + id, null);
 /** Sends a PDF in pieces. They only become visible once publish() names the file. */
 export async function sendPdf(pdf, onProgress = () => {}) {
-  if (pdf.byteLength > MAX_PDF) throw new Error(`This PDF is too big (${Math.round(pdf.byteLength / 1e6)} MB). Up to ${MAX_PDF / 1e6} MB works. Try a smaller or compressed version.`);
+  if (pdf.byteLength > MAX_PDF) throw new Error(T("This PDF is too big ({0} MB). Up to {1} MB works. Try a smaller or compressed version.", Math.round(pdf.byteLength / 1e6), MAX_PDF / 1e6));
   const bytes = new Uint8Array(pdf), file = crypto.randomUUID(), parts = Math.ceil(bytes.length / PART);
   let done = 0;
   await each(parts, async (n) => {

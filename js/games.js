@@ -1,4 +1,5 @@
 // The word games: quiz, match and type. app.js passes in its small helpers as `ui`.
+import { T } from "./i18n.js";
 import * as db from "./db.js";
 import { isDue, schedule } from "./srs.js";
 import { choices, judge, shuffle, clock } from "./gamelogic.js";
@@ -17,13 +18,13 @@ export function play(game, cards, set, ui) {
   let gone = false; const stops = [];
   setCleanup(() => { gone = true; stops.forEach((f) => f()); });
   const later = (f, ms) => { const t = setTimeout(() => { if (!gone) f(); }, ms); stops.push(() => clearTimeout(t)); };
-  const top = (done, total, label) => h("div", { class: "fc-top" }, h("a", { class: "icon-btn", href: hub, "aria-label": "Leave the game", html: ui.closeIcon }),
-    h("div", { class: "bar", role: "progressbar", "aria-label": "Progress", "aria-valuemin": 0, "aria-valuemax": total, "aria-valuenow": done }, h("span", { style: { width: (done / total) * 100 + "%" } })), h("span", { class: "num fine" }, label));
+  const top = (done, total, label) => h("div", { class: "fc-top" }, h("a", { class: "icon-btn", href: hub, "aria-label": T("Leave the game"), html: ui.closeIcon }),
+    h("div", { class: "bar", role: "progressbar", "aria-label": T("Progress"), "aria-valuemin": 0, "aria-valuemax": total, "aria-valuenow": done }, h("span", { style: { width: (done / total) * 100 + "%" } })), h("span", { class: "num fine" }, label));
   const again = () => { wrap.remove(); stops.forEach((f) => f()); play(game, cards, set, ui); };
   const end = (title, text, missed) => {
     wrap.replaceChildren(h("div", { class: "game-end" }, h("h1", {}, title), h("p", { class: "lede" }, text),
-      h("div", { class: "row-actions" }, h("button", { class: "btn primary", onclick: again }, "Play again"), h("a", { class: "btn", href: hub }, "Other games")),
-      missed.length ? [h("h2", { class: "shelf-title" }, "Look at these again"), h("ul", { class: "classlist" }, missed.map((c) => h("li", {}, h("div", { class: "cw" }, h("b", { lang: c.lang }, c.front)), h("div", { class: "ct" }, h("span", { lang: c.target }, c.full)), h("button", { class: "icon-btn", "aria-label": `Read ${c.front} aloud`, html: ui.speakIcon, onclick: () => speak(c.front, c.lang) }))))] : null));
+      h("div", { class: "row-actions" }, h("button", { class: "btn primary", onclick: again }, T("Play again")), h("a", { class: "btn", href: hub }, T("Other games"))),
+      missed.length ? [h("h2", { class: "shelf-title" }, T("Look at these again")), h("ul", { class: "classlist" }, missed.map((c) => h("li", {}, h("div", { class: "cw" }, h("b", { lang: c.lang }, c.front)), h("div", { class: "ct" }, h("span", { lang: c.target }, c.full)), h("button", { class: "icon-btn", "aria-label": T("Read {0} aloud", c.front), html: ui.speakIcon, onclick: () => speak(c.front, c.lang) }))))] : null));
     wrap.querySelector("button").focus({ preventScroll: true });
   };
 
@@ -31,13 +32,13 @@ export function play(game, cards, set, ui) {
   // Quiz and Type: ten words; a wrong one returns a few questions later until it's right.
   const round = shuffle(cards).slice(0, 10), total = round.length, missed = new Set(), todo = [...round];
   let done = 0;
-  const finish = () => { const ok = total - missed.size; end(ok === total ? "All correct!" : "Round finished", `${ok} of ${total} right the first time.`, [...missed]); };
+  const finish = () => { const ok = total - missed.size; end(ok === total ? T("All correct!") : T("Round finished"), T("{0} of {1} right the first time.", ok, total), [...missed]); };
   const settle = (card, right) => {
     todo.shift();
     if (right) done++; else { missed.add(card); todo.splice(Math.min(3, todo.length), 0, card); }
   };
   const next = () => (todo.length ? (game === "quiz" ? quiz : type)(todo[0]) : finish());
-  const forward = () => h("button", { class: "btn primary big", onclick: next }, todo.length ? "Next" : "See the result");
+  const forward = () => h("button", { class: "btn primary big", onclick: next }, todo.length ? T("Next") : T("See the result"));
   next();
 
   function quiz(card) {
@@ -48,19 +49,19 @@ export function play(game, cards, set, ui) {
       const right = o === card;
       buttons.forEach((b, i) => { b.disabled = true; if (opts[i] === card) b.classList.add("right"); else if (opts[i] === o) b.classList.add("wrong"); });
       settle(card, right);
-      if (right) { result.append(h("p", { class: "ok" }, "Correct")); later(next, 700); return; }
-      result.append(h("p", {}, h("b", { lang: card.lang }, card.front), " means ", h("span", { lang: card.target }, card.full)), forward());
+      if (right) { result.append(h("p", { class: "ok" }, T("Correct"))); later(next, 700); return; }
+      result.append(h("p", {}, h("b", { lang: card.lang }, card.front), T(" means "), h("span", { lang: card.target }, card.full)), forward());
       result.lastChild.focus({ preventScroll: true });
     } }, o[side]));
-    wrap.replaceChildren(top(done, total, `${done} of ${total}`),
-      h("div", { class: "ask" }, h("p", { class: "fine" }, flip ? "Which word is it?" : "What does it mean?"), h("div", { class: "ask-word" }, h("h1", { lang: lang(ask) }, card[ask]), flip ? null : h("button", { class: "icon-btn", "aria-label": "Read aloud", html: ui.speakIcon, onclick: () => speak(card.front, card.lang) }))),
+    wrap.replaceChildren(top(done, total, T("{0} of {1}", done, total)),
+      h("div", { class: "ask" }, h("p", { class: "fine" }, flip ? T("Which word is it?") : T("What does it mean?")), h("div", { class: "ask-word" }, h("h1", { lang: lang(ask) }, card[ask]), flip ? null : h("button", { class: "icon-btn", "aria-label": T("Read aloud"), html: ui.speakIcon, onclick: () => speak(card.front, card.lang) }))),
       h("div", { class: "answers" }, buttons), result);
   }
 
   function type(card) {
-    const input = h("input", { class: "type-in", lang: card.lang, "aria-label": "Your answer", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: false, enterkeyhint: "done" });
+    const input = h("input", { class: "type-in", lang: card.lang, "aria-label": T("Your answer"), autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: false, enterkeyhint: "done" });
     const result = h("div", { class: "game-result", "aria-live": "polite" });
-    const check = h("button", { class: "btn primary big", type: "submit" }, "Check"), skip = h("button", { class: "btn ghost", type: "button", onclick: () => answer("") }, "I don't know");
+    const check = h("button", { class: "btn primary big", type: "submit" }, T("Check")), skip = h("button", { class: "btn ghost", type: "button", onclick: () => answer("") }, T("I don't know"));
     const keys = [...(KEYS[card.lang] || "")].map((k) => h("button", { class: "btn small key", type: "button", onclick: () => { input.setRangeText(k, input.selectionStart, input.selectionEnd, "end"); input.focus(); } }, k));
     async function answer(text) {
       if (input.disabled) return;
@@ -68,14 +69,14 @@ export function play(game, cards, set, ui) {
       input.disabled = true; check.remove(); skip.remove(); keys.forEach((k) => (k.disabled = true));
       input.classList.add(right ? "right" : "wrong");
       settle(card, right);
-      result.append(h("p", { class: right ? "ok" : "" }, { right: "Correct", article: "The word is right, but watch the article:", almost: "Almost! It's spelled:", wrong: "The answer is:" }[v], v === "right" ? null : [" ", h("b", { lang: card.lang }, card.front)]), forward());
+      result.append(h("p", { class: right ? "ok" : "" }, { right: T("Correct"), article: T("The word is right, but watch the article:"), almost: T("Almost! It's spelled:"), wrong: T("The answer is:") }[v], v === "right" ? null : [" ", h("b", { lang: card.lang }, card.front)]), forward());
       result.lastChild.focus({ preventScroll: true });
       // Writing a word from memory counts as practising its flashcard, if the card is due.
       const w = card.word;
       if (w && isDue(w)) { w.srs = schedule(w.srs, right ? "good" : "again"); await db.put("words", w).catch(() => {}); }
     }
-    wrap.replaceChildren(top(done, total, `${done} of ${total}`),
-      h("div", { class: "ask" }, h("p", { class: "fine" }, `Write it in ${ui.langNames[card.lang] || "the original language"}${card.lang === "de" && /^(der|die|das) /.test(card.front) ? ", with der, die or das" : ""}`), h("h1", { class: "ask-meaning", lang: card.target }, card.full)),
+    wrap.replaceChildren(top(done, total, T("{0} of {1}", done, total)),
+      h("div", { class: "ask" }, h("p", { class: "fine" }, T(card.lang === "de" && /^(der|die|das) /.test(card.front) ? T("Write it in {0}, with der, die or das") : T("Write it in {0}"), ui.langNames[card.lang] || T("the original language"))), h("h1", { class: "ask-meaning", lang: card.target }, card.full)),
       h("form", { class: "type-form", onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) answer(input.value); } }, input, keys.length ? h("div", { class: "keys" }, keys) : null, check, skip), result);
     input.focus({ preventScroll: true });
   }
@@ -84,7 +85,7 @@ export function play(game, cards, set, ui) {
     const first = shuffle(cards)[0], pairs = shuffle(cards.filter((c) => c.lang === first.lang && c.target === first.target)).slice(0, 6);
     const kv = `match|${set.id}|${pairs.length}`, best = await db.kvGet(kv).catch(() => null);
     if (gone) return;
-    const time = h("span", { class: "num match-time" }, "0.0 s"), missed = new Set();
+    const time = h("span", { class: "num match-time" }, clock(0)), missed = new Set();
     let start = 0, extra = 0, open = null, left = pairs.length, lock = false;
     const tick = setInterval(() => { if (start) time.textContent = clock(performance.now() - start + extra); }, 100);
     stops.push(() => clearInterval(tick));
@@ -103,7 +104,7 @@ export function play(game, cards, set, ui) {
           clearInterval(tick);
           const ms = Math.round(performance.now() - start + extra), record = !best || ms < best;
           if (record) db.kvSet(kv, ms).catch(() => {});
-          later(() => end(record && best ? "New record!" : "Done!", `${clock(ms)} for ${pairs.length} pairs.${best ? ` Your best ${record ? "was" : "is"} ${clock(best)}.` : ""}`, [...missed]), 450);
+          later(() => end(record && best ? T("New record!") : T("Done!"), T("{0} for {1} pairs.", clock(ms), pairs.length) + (best ? T(record ? T(" Your best was {0}.") : T(" Your best is {0}."), clock(best)) : ""), [...missed]), 450);
           return;
         }
         // A wrong pair costs one second.
@@ -114,7 +115,7 @@ export function play(game, cards, set, ui) {
       return el;
     });
     wrap.classList.add("wide");
-    wrap.replaceChildren(h("div", { class: "fc-top" }, h("a", { class: "icon-btn", href: hub, "aria-label": "Leave the game", html: ui.closeIcon }), time, h("span", { class: "fine match-best" }, best ? `Best ${clock(best)}` : "A wrong pair costs 1 second")),
+    wrap.replaceChildren(h("div", { class: "fc-top" }, h("a", { class: "icon-btn", href: hub, "aria-label": T("Leave the game"), html: ui.closeIcon }), time, h("span", { class: "fine match-best" }, best ? T("Best {0}", clock(best)) : T("A wrong pair costs 1 second"))),
       h("div", { class: "pairs" }, tiles));
   }
 }

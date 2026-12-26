@@ -1,4 +1,5 @@
 // Free, legal books from Project Gutenberg (public domain), via the Gutendex catalog API.
+import { T } from "./i18n.js";
 import { parseEpub, parseTxt } from "./importers.js";
 
 export async function searchGutenberg(query, lang, page = 1) {
@@ -7,7 +8,7 @@ export async function searchGutenberg(query, lang, page = 1) {
   if (lang) url.searchParams.set("languages", lang);
   if (page > 1) url.searchParams.set("page", String(page));
   const res = await fetch(url);
-  if (!res.ok) throw new Error("The Gutenberg catalog didn't answer.");
+  if (!res.ok) throw new Error(T("The Gutenberg catalog didn't answer."));
   return res.json();
 }
 
@@ -30,7 +31,7 @@ export async function fetchGutenbergBook(item, onProgress = () => {}) {
   if (f.txt) attempts.push(["txt", f.txt]);
   for (const [kind, url] of attempts) {
     try {
-      onProgress(`Downloading ${kind.toUpperCase()}…`);
+      onProgress(T("Downloading {0}…", kind.toUpperCase()));
       const res = await fetch(url);
       if (!res.ok) continue;
       if (kind === "epub") return await parseEpub(await res.arrayBuffer(), onProgress);
@@ -39,7 +40,7 @@ export async function fetchGutenbergBook(item, onProgress = () => {}) {
       /* try the next format */
     }
   }
-  const err = new Error("Your browser couldn't download this book directly.");
+  const err = new Error(T("Your browser couldn't download this book directly."));
   err.fallback = bookPage(item.id);
   throw err;
 }

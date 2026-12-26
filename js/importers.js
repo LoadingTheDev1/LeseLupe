@@ -1,4 +1,5 @@
 // Turn EPUB, PDF and TXT files into a list of blocks: [{h: 0|1, s: "text"}].
+import { T } from "./i18n.js";
 import { guessLanguage, normalizeSpace } from "./text.js";
 
 const HEADING_ALT = /^(?:[\p{L}\d]+\.?\s+)?(?:kapitel|chapter|teil|part|buch|book|abschnitt|bölüm|chapitre|capítulo|capitolo|hoofdstuk)(?:\s+[\p{L}\d]+\.?)?$/iu;
@@ -11,7 +12,7 @@ const HEADING_WORD = /^(kapitel|chapter|teil|part|buch|book|abschnitt|section|ca
 export const onlyPages = (book, lang) => !!book.pdf && (lang === "tr" || !book.blocks.length);
 /** With {pages: true} a PDF also comes back as `pdf` and `pageCount`, and a scan has no blocks instead of failing. */
 export async function importFile(file, onProgress = () => {}, { pages = false } = {}) {
-  const name = file.name || "Untitled";
+  const name = file.name || T("Untitled");
   const ext = (name.split(".").pop() || "").toLowerCase();
   let book;
   const buf = await file.arrayBuffer();
@@ -24,7 +25,7 @@ export async function importFile(file, onProgress = () => {}, { pages = false } 
   } else if (ext === "txt" || ext === "text" || file.type.startsWith("text/")) {
     book = parseTxt(decodeText(buf));
   } else {
-    throw new Error("This file type isn't supported. Use an EPUB, PDF or TXT file.");
+    throw new Error(T("This file type isn't supported. Use an EPUB, PDF or TXT file."));
   }
   if (/\.(html?|docx?|indd|pdf|qxd|rtf|odt)$|^(microsoft word|untitled|unbenannt|adsız)\b/i.test(book.title)) book.title = ""; // the PDF only knows a file name
   if (!book.title) book.title = name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ");
@@ -44,10 +45,10 @@ const JOINS = /^(?!(?:und|oder|bis|sowie|and|or|ve|veya)\s)\p{Ll}/u;
 export function finalizeBook(book) {
   let blocks = book.blocks.filter((b) => b.s && b.s.trim());
   blocks = stripGutenbergBoilerplate(blocks);
-  if (!blocks.length && !book.pdf) throw new Error("No readable text was found in this file.");
+  if (!blocks.length && !book.pdf) throw new Error(T("No readable text was found in this file."));
   const sample = blocks.slice(0, 300).map((b) => b.s).join(" ") || book.title || "";
   const lang = normalizeLang(book.lang) || guessLanguage(sample);
-  return { title: (book.title || "Untitled").trim(), author: (book.author || "").trim(), lang, blocks, ...(book.pdf ? { pdf: book.pdf, pageCount: book.pageCount } : {}) };
+  return { title: (book.title || T("Untitled")).trim(), author: (book.author || "").trim(), lang, blocks, ...(book.pdf ? { pdf: book.pdf, pageCount: book.pageCount } : {}) };
 }
 
 function normalizeLang(code) {
@@ -108,17 +109,17 @@ function isHeading(s, lineCount) {
 
 // ---------- EPUB ----------
 export async function parseEpub(buf, onProgress = () => {}) {
-  if (!globalThis.JSZip) throw new Error("The EPUB reader didn't load. Check your connection and reload.");
-  const zip = await JSZip.loadAsync(buf).catch(() => { throw new Error("This EPUB is damaged and can't be read."); });
+  if (!globalThis.JSZip) throw new Error(T("The EPUB reader didn't load. Check your connection and reload."));
+  const zip = await JSZip.loadAsync(buf).catch(() => { throw new Error(T("This EPUB is damaged and can't be read.")); });
   const locks = parseXml(await readZipText(zip, "META-INF/encryption.xml"));
   if ([...locks.getElementsByTagNameNS("*", "CipherReference")].some((r) => /\.x?html?$/i.test(r.getAttribute("URI") || ""))) {
-    throw new Error("This EPUB is copy-protected (DRM), so it only opens in the shop's own app.");
+    throw new Error(T("This EPUB is copy-protected (DRM), so it only opens in the shop's own app."));
   }
   const containerXml = await readZipText(zip, "META-INF/container.xml");
-  if (!containerXml) throw new Error("This EPUB is missing its table of contents file.");
+  if (!containerXml) throw new Error(T("This EPUB is missing its table of contents file."));
   const container = parseXml(containerXml);
   const rootPath = container.querySelector("rootfile")?.getAttribute("full-path");
-  if (!rootPath) throw new Error("This EPUB is damaged (no rootfile).");
+  if (!rootPath) throw new Error(T("This EPUB is damaged (no rootfile)."));
   const opf = parseXml(await readZipText(zip, rootPath));
   const base = rootPath.includes("/") ? rootPath.slice(0, rootPath.lastIndexOf("/") + 1) : "";
   const meta = (tag) => {
@@ -136,7 +137,7 @@ export async function parseEpub(buf, onProgress = () => {}) {
     .filter((m) => m && (/html|xml/.test(m.type) || (!m.type && /\.x?html?$/i.test(m.href))));
   const blocks = [];
   for (let i = 0; i < spine.length; i++) {
-    onProgress(`Reading chapter ${i + 1} of ${spine.length}`);
+    onProgress(T("Reading chapter {0} of {1}", i + 1, spine.length));
     const path = resolvePath(base, spine[i].href);
     const html = await readZipText(zip, path);
     if (!html) continue;
@@ -253,7 +254,7 @@ export async function parsePdf(buf, onProgress = () => {}, scanOk = false) {
   const pdfjs = await import("../vendor/pdf.min.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdf.worker.min.mjs", import.meta.url).href;
   const doc = await pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise.catch((e) => {
-    throw new Error(e.name === "PasswordException" ? "This PDF is password-protected, so it can't be opened." : "This PDF is damaged and can't be read.");
+    throw new Error(e.name === "PasswordException" ? T("This PDF is password-protected, so it can't be opened.") : T("This PDF is damaged and can't be read."));
   });
   let title = "", author = "";
   try {
@@ -267,7 +268,7 @@ export async function parsePdf(buf, onProgress = () => {}, scanOk = false) {
   const pageCount = doc.numPages;
   const noText = (why) => { if (!scanOk) throw new Error(why); return { title, author, lang: "", blocks: [], pageCount }; };
   for (let p = 1; p <= doc.numPages; p++) {
-    onProgress(`Reading page ${p} of ${doc.numPages}`);
+    onProgress(T("Reading page {0} of {1}", p, doc.numPages));
     const page = await doc.getPage(p);
     const tc = await page.getTextContent();
     let cur = null;
@@ -293,7 +294,7 @@ export async function parsePdf(buf, onProgress = () => {}, scanOk = false) {
     page.cleanup();
   }
   if (totalChars < 25 * doc.numPages) {
-    return noText(SCAN);
+    return noText(T(SCAN));
   }
   // Very little text: photos or handwriting with a few typed words are scans too.
   if (totalChars < 120 * doc.numPages) {
@@ -304,11 +305,11 @@ export async function parsePdf(buf, onProgress = () => {}, scanOk = false) {
       // Handwriting is stored as pictures or as very many drawn lines.
       if (ops.fnArray.some((f) => f === O.paintImageXObject || f === O.paintInlineImageXObject || f === O.paintImageMaskXObject) || ops.fnArray.filter((f) => f === O.constructPath).length > 150) pictures++;
     }
-    if (pictures >= some / 2) return noText(SCAN);
+    if (pictures >= some / 2) return noText(T(SCAN));
   }
   for (const l of lines) l.s = cleanGlyphs(l.s);
   const all = lines.map((l) => l.s).join(""), odd = (all.match(/[\uE000-\uF8FF\uFFFD\u0000-\u0008]/g) || []).length;
-  if (odd > all.length * 0.1) return noText("The letters in this PDF are stored in a way that can't be read as text. Try another PDF or an EPUB of the book.");
+  if (odd > all.length * 0.1) return noText(T("The letters in this PDF are stored in a way that can't be read as text. Try another PDF or an EPUB of the book."));
   lines = joinRows(lines);
 
   // Page numbers and running headers sit at the top or bottom edge of a page, at the same height on many pages.
@@ -420,7 +421,7 @@ export function buildSections(blocks) {
     const tooLong = cur && i - cur.start >= MAX && !b.h;
     if (b.h || !cur || tooLong) {
       if (cur) { cur.end = i; secs.push(cur); }
-      const base = b.h ? b.s : cur ? cur.baseTitle : "Beginning";
+      const base = b.h ? b.s : cur ? cur.baseTitle : T("Beginning");
       const n = tooLong ? (cur.part || 1) + 1 : 1;
       cur = { start: i, baseTitle: base, part: n, title: n > 1 ? `${base} (${n})` : base };
     }

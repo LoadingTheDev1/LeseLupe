@@ -1,7 +1,7 @@
 // Offline support: keeps the app itself on the device.
 // Change VERSION with every release so installed copies refresh.
 // The dictionary and translation models have their own caches (see js/dictionary.js and js/engine.js).
-const VERSION = "leselupe-v28";
+const VERSION = "leselupe-v29";
 const ENGINE = "leselupe-engine-2";
 const KEEP = [VERSION, ENGINE, "leselupe-dict-1", "leselupe-models-v1"];
 const SHELL = [
@@ -43,6 +43,7 @@ const SHELL = [
   "./js/dictkey.js",
   "./js/engine.js",
   "./js/gutenberg.js",
+  "./js/i18n.js",
   "./js/importers.js",
   "./js/pages.js",
   "./js/pagetext.js",
