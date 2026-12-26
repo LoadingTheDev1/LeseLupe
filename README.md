@@ -89,13 +89,14 @@ speedtest.html            measures translation speed on a device
 
 At `#/admin` (link in Settings, under About) the admin logs in and puts books online for everyone. **These books are public: anyone on the internet can read them.** So only add books whose copyright has ended, or that the publisher allowed in writing to be public. The page asks for this each time and notes the answer.
 
-The admin's device turns the PDF into text; only the text goes to the server (`server/books/`, a Cloudflare Worker with a D1 database). First setup, from the folder `server/books`:
+The admin's device turns the PDF into text, and that text goes to the server. Turkish PDFs and scans are shown as their real pages, so for them the PDF itself is uploaded too, in pieces of 0.75 MB (up to 45 MB per book; the free database holds 500 MB) (`server/books/`, a Cloudflare Worker with a D1 database). First setup, from the folder `server/books`:
 
 1. `npx wrangler@4.60.0 d1 create leselupe-books`, then put the `database_id` it shows into `wrangler.jsonc`.
 2. `npx wrangler@4.60.0 d1 execute leselupe-books --remote --file schema.sql`
 3. `npx wrangler@4.60.0 deploy`
 4. `npx wrangler@4.60.0 secret put ADMIN_PASSWORD` and type a password of at least 12 characters. The same command changes it later, which also logs everyone out.
-5. Put the address of the server into `BOOKS_URL` in `js/online.js`.
+5. Only for a database made before 27 December 2026: `npx wrangler@4.60.0 d1 execute leselupe-books --remote --file upgrade-pages.sql`, once.
+6. Put the address of the server into `BOOKS_URL` in `js/online.js`.
 
 Books that students import themselves are never uploaded.
 

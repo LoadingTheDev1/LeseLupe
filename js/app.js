@@ -1,5 +1,6 @@
 import * as db from "./db.js";
-import { importFile, buildSections, finalizeBook } from "./importers.js";
+import { importFile, buildSections, finalizeBook, asPages } from "./importers.js";
+import { showPages } from "./pages.js";
 import { WORD_RE, wordAt, sentenceAt, countWords } from "./text.js";
 import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload } from "./translate.js";
 import * as engine from "./engine.js";
@@ -104,6 +105,7 @@ function download(filename, text, type) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
 }
 // Covers are coloured by the language you read in, like a series of school paperbacks.
+const toBase64 = (buf) => new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result.slice(f.result.indexOf(",") + 1)); f.onerror = () => no(f.error); f.readAsDataURL(new Blob([buf])); });
 const langClass = (lang) => "l-" + (["de", "en", "tr"].includes(lang) ? lang : "x");
 async function requestPersist() {
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { /* optional */ }
@@ -235,27 +237,29 @@ async function saveNewBook(book, extra = {}) {
   const id = extra.id || db.uid();
   const sections = extra.sections || buildSections(book.blocks);
   const totalWords = book.blocks.reduce((n, b) => n + countWords(b.s), 0);
-  await db.put("content", { id, blocks: book.blocks });
+  const pages = asPages(book, book.lang) ? book.pageCount : 0;
+  await db.put("content", { id, blocks: book.blocks, ...(pages ? { pdf: book.pdf } : {}) });
   await db.put("books", {
     title: book.title, author: book.author, lang: book.lang, totalWords,
-    blockCount: book.blocks.length, addedAt: Date.now(), lastOpenedAt: 0,
+    blockCount: pages || book.blocks.length, pages, addedAt: Date.now(), lastOpenedAt: 0,
     progress: { block: 0, percent: 0, seconds: 0, finishedAt: null }, catalogId: null, ...extra, id, sections,
   });
   requestPersist();
   return id;
 }
 /** The same place in a new version of a book. */
-const samePlace = (old, blocks) => ({ ...old.progress, block: Math.min(blocks.length - 1, Math.round((old.progress.block / Math.max(1, old.blockCount)) * blocks.length)) });
+const samePlace = (old, count) => ({ ...old.progress, block: Math.max(0, Math.min(count - 1, Math.round((old.progress.block / Math.max(1, old.blockCount)) * count))) });
+const placesIn = (book) => (asPages(book, book.lang) ? book.pageCount : book.blocks.length);
 /** Opens a book from the admin. It's stored on the device the first time, and again when the admin replaced it. */
 async function openOnline(o) {
   const id = "online-" + o.id, old = await db.get("books", id), here = old && await db.get("content", id);
   if (!here || (old.version !== o.version && navigator.onLine)) {
     busy("Opening the book…");
     try {
-      const { blocks, version } = await fetchBook(o.id);
-      await saveNewBook({ title: o.title, author: o.author, lang: o.lang, blocks }, { id, source: "online", version, catalogId: schoolBook(o.catalogId)?.id || null, shelf: o.grade, ...(old ? { addedAt: old.addedAt, lastOpenedAt: old.lastOpenedAt, progress: samePlace(old, blocks) } : {}) });
+      const { version, ...got } = await fetchBook(o.id, (p) => busy(`Loading the pages, ${Math.round(p * 100)}%`)), book = { title: o.title, author: o.author, lang: o.lang, ...got };
+      await saveNewBook(book, { id, source: "online", version, catalogId: schoolBook(o.catalogId)?.id || null, shelf: o.grade, ...(old ? { addedAt: old.addedAt, lastOpenedAt: old.lastOpenedAt, progress: samePlace(old, placesIn(book)) } : {}) });
     } catch (e) {
-      if (!here) { if (e.code === "gone") { await refreshBooks(true).catch(() => {}); route(); } toast(e.message, "error"); return; }
+      if (!here) { if (e.code === "gone") { await refreshBooks(true).catch(() => {}); route(); } toast(e.name === "QuotaExceededError" ? "There isn't enough free storage on this device." : e.message, "error"); return; }
     } finally { busy(null); }
   }
   location.hash = "#/read/" + encodeURIComponent(id);
@@ -279,12 +283,17 @@ async function openBundled(c) {
   location.hash = "#/read/" + id;
 }
 
+const sameBytes = (a, b) => { if (a.byteLength !== b.byteLength) return false; const x = new Uint8Array(a), y = new Uint8Array(b); return x.every((v, i) => v === y[i]); };
 /** Has this file been imported before? Returns "same" (identical text), "skip", "replace:<id>" or "" (add it). */
 async function checkCopies(book, catalogId) {
   const mine = (await db.getAll("books")).filter((b) => b.source === "file"), text = book.blocks.map((b) => b.s).join("\n");
-  for (const b of mine.filter((b) => b.blockCount === book.blocks.length)) {
+  const pages = asPages(book, book.lang);
+  for (const b of mine.filter((b) => !catalogId || !b.catalogId || b.catalogId === catalogId)) {
     const c = await db.get("content", b.id);
-    if (c && c.blocks.map((x) => x.s).join("\n") === text) return { how: "same", book: b };
+    if (!c || c.blocks.length !== book.blocks.length || c.blocks.map((x) => x.s).join("\n") !== text) continue;
+    if (pages && !c.pdf && text) return { how: "replace", book: b }; // imported as text before; now it gets its pages
+    if (!!c.pdf !== pages || (!text && !sameBytes(c.pdf, book.pdf))) continue;
+    return { how: "same", book: b };
   }
   const old = catalogId && mine.filter((b) => b.catalogId === catalogId).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
   if (!old) return { how: "add" };
@@ -298,18 +307,19 @@ async function handleFiles(files, wanted = null) {
   for (const f of files) {
     busy(`Importing ${f.name}…`);
     try {
-      const book = await importFile(f, (m) => busy(`${f.name}: ${m}`));
+      const book = await importFile(f, (m) => busy(`${f.name}: ${m}`), { pages: true });
       const front = book.blocks.slice(0, 120).map((b) => b.s).join("\n").slice(0, 8000);
       const c = schoolBook(wanted) || recognize(catalog.books, { fileName: f.name, title: book.title, author: book.author, front });
-      if (c) { book.title = c.title; book.author = c.author; }
+      if (c) { book.title = c.title; book.author = c.author; if (book.pdf) book.lang = c.lang; }
       const { how, book: old } = await checkCopies(book, c?.id);
       if (how === "skip") continue;
       if (how === "same") { last = shelfOf(old); toast(`You already have “${old.title}”.`); continue; }
-      const again = how === "replace" ? { id: old.id, addedAt: old.addedAt, lastOpenedAt: old.lastOpenedAt, progress: samePlace(old, book.blocks) } : {};
+      const again = how === "replace" ? { id: old.id, addedAt: old.addedAt, lastOpenedAt: old.lastOpenedAt, progress: samePlace(old, placesIn(book)) } : {};
       await saveNewBook(book, { source: "file", catalogId: c?.id || null, ...again });
       last = c ? c.grade : "other";
       const shelf = shelves.find((s) => s.id === last).name;
       toast(c ? `“${c.title}” is in ${shelf}.` : `“${book.title}” isn't on a school list, so it's in ${shelf}.`);
+      if (!book.blocks.length && book.lang !== "tr") toast("This PDF is a scan. You can read its pages, but you can't tap words.");
     } catch (e) {
       console.error(e);
       busy(null);
@@ -450,6 +460,11 @@ async function bookOptions(b) {
     const c = schoolBook(which.value);
     if (c && c.id !== b.catalogId) { b.title = c.title; b.author = c.author; }
     b.catalogId = c?.id || null; b.shelf = c ? null : shelf.value; b.lang = lang.value;
+    const kept = await db.get("content", b.id), pages = kept?.pdf && b.lang === "tr" ? b.pages || b.pageTotal : 0;
+    if (kept?.pdf && kept.blocks.length && !!pages !== !!b.pages) { // the same PDF as text or as pages
+      const count = pages || kept.blocks.length;
+      Object.assign(b, { progress: samePlace(b, count), blockCount: count, pageTotal: b.pages || b.pageTotal, pages });
+    }
     await db.put("books", b);
     settings.shelf = shelfOf(b); saveSettings();
     route();
@@ -469,9 +484,15 @@ let R = null;
 async function renderReader(id) {
   const book = await db.get("books", id);
   const content = book && (await db.get("content", id));
+  if (book && !content && book.source === "online") { // for example after restoring a backup
+    const o = (await knownBooks()).find((x) => "online-" + x.id === id);
+    if (o) { await openOnline(o); if (await db.get("content", id)) return route(); location.hash = "#/library"; return; }
+  }
   if (!book || !content) { toast("That book isn't in your library anymore."); location.hash = "#/library"; return; }
   book.lastOpenedAt = Date.now();
   db.put("books", book);
+  if (book.pages && content.pdf) return renderPages(book, content.pdf);
+  const translate = book.lang !== "tr"; // Turkish books are only for reading
   const blocks = content.blocks;
   const before = new Array(blocks.length + 1);
   before[0] = 0;
@@ -512,7 +533,7 @@ async function renderReader(id) {
     h("header", { class: "rbar" },
       h("a", { class: "icon-btn", href: book.source === "text" ? "#/texts" : "#/library", "aria-label": book.source === "text" ? "Back to texts" : "Back to library", html: I.back }),
       h("div", { class: "rtitle" }, h("strong", {}, book.title), tocSel),
-      targetBtn, modeBtn, wordsLink, typeBtn, pctEl),
+      translate ? [targetBtn, modeBtn] : null, wordsLink, typeBtn, pctEl),
     typePanel,
     article,
     h("nav", { class: "secnav", "aria-label": "Chapters" }, prevBtn, h("div", { class: "bar thin" }, barFill), nextBtn),
@@ -531,12 +552,12 @@ async function renderReader(id) {
   showSection(startSec, startBlock);
 
   // interactions
-  article.addEventListener("click", (e) => { typePanel.hidden = true; onTextClick(e); });
+  article.addEventListener("click", (e) => { typePanel.hidden = true; if (translate) onTextClick(e); });
   const onScroll = () => { R.lastActivity = Date.now(); scheduleProgress(); };
   const onAct = () => { R.lastActivity = Date.now(); };
   const onSel = () => {
     const sel = getSelection();
-    const ok = sel && !sel.isCollapsed && article.contains(sel.anchorNode) && sel.toString().trim().length > 1;
+    const ok = translate && sel && !sel.isCollapsed && article.contains(sel.anchorNode) && sel.toString().trim().length > 1;
     selBtn.hidden = !ok;
   };
   selBtn.addEventListener("mousedown", (e) => e.preventDefault());
@@ -552,21 +573,78 @@ async function renderReader(id) {
   window.addEventListener("pointerdown", onAct);
   window.addEventListener("keydown", onAct);
   document.addEventListener("selectionchange", onSel);
-  const timer = setInterval(tick, 5000);
-  const onHide = () => { if (document.visibilityState === "hidden") flushProgress(); };
-  document.addEventListener("visibilitychange", onHide);
+  const stopClock = readingClock();
 
   cleanup = () => {
-    clearInterval(timer);
+    stopClock();
     window.removeEventListener("scroll", onScroll);
     window.removeEventListener("pointerdown", onAct);
     window.removeEventListener("keydown", onAct);
     document.removeEventListener("selectionchange", onSel);
-    document.removeEventListener("visibilitychange", onHide);
     flushProgress();
     if (HL) { CSS.highlights.delete("lu-active"); CSS.highlights.delete("lu-saved"); }
     R = null;
   };
+}
+
+/** Counts reading time and saves the place now and then. Returns a function that stops it. */
+function readingClock() {
+  const timer = setInterval(tick, 5000), onHide = () => { if (document.visibilityState === "hidden") flushProgress(); };
+  document.addEventListener("visibilitychange", onHide);
+  return () => { clearInterval(timer); document.removeEventListener("visibilitychange", onHide); };
+}
+
+/** The reader for books shown as their real PDF pages, without translation. */
+async function renderPages(book, pdf) {
+  const count = book.pages, here = location.hash;
+  let at = Math.min(count - 1, book.progress?.block || 0), pages = null, queued = false, over = false;
+  R = { book, pendingSecs: 0, lastActivity: Date.now() };
+  const pageSel = h("select", { class: "toc", "aria-label": "Page" }, Array.from({ length: count }, (_, i) => h("option", { value: String(i) }, `Page ${i + 1} of ${count}`)));
+  const pctEl = h("span", { class: "pct" }, "0%"), barFill = h("span"), box = h("div", { class: "pdf-pages", lang: book.lang }), loading = h("p", { class: "loading pdf-loading" }, "Opening the pages");
+  const prevBtn = h("button", { class: "btn small", onclick: () => jump(at - 1) }, icon("prev"), "Previous"), nextBtn = h("button", { class: "btn small", onclick: () => jump(at + 1) }, "Next", icon("next"));
+  view.append(h("div", { class: "reader" },
+    h("header", { class: "rbar" }, h("a", { class: "icon-btn", href: "#/library", "aria-label": "Back to library", html: I.back }), h("div", { class: "rtitle" }, h("strong", {}, book.title), pageSel), pctEl),
+    loading, box, h("nav", { class: "secnav", "aria-label": "Pages" }, prevBtn, h("div", { class: "bar thin" }, barFill), nextBtn)));
+  const jump = (i) => { const s = pages?.slots[i]; if (s) window.scrollTo(0, s.el.getBoundingClientRect().top + window.scrollY - topOffset() - 8); };
+  const mark = () => {
+    queued = false;
+    if (!pages || !R) return;
+    const middle = topOffset() + (window.innerHeight - topOffset()) * 0.4, end = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 6;
+    const found = pages.slots.findIndex((s) => s.el.getBoundingClientRect().bottom > middle);
+    at = end || found < 0 ? count - 1 : found;
+    const pct = at === count - 1 ? 100 : (at / count) * 100, p = R.book.progress;
+    if (p.block !== at || p.percent !== pct) { p.block = at; p.percent = pct; R.dirty = true; }
+    if (pct === 100 && !p.finishedAt) { p.finishedAt = Date.now(); R.dirty = true; }
+    pctEl.textContent = Math.round(pct) + "%"; barFill.style.width = pct + "%"; pageSel.value = String(at); prevBtn.disabled = at === 0; nextBtn.disabled = at === count - 1;
+  };
+  const onAct = () => { if (R) R.lastActivity = Date.now(); };
+  const onScroll = () => { onAct(); if (!queued) { queued = true; requestAnimationFrame(mark); } };
+  // Turning the iPad changes the height of every page, so go back to the same one.
+  let width = window.innerWidth;
+  const onResize = () => { if (window.innerWidth === width) return; width = window.innerWidth; const keep = at; requestAnimationFrame(() => jump(keep)); };
+  pageSel.addEventListener("change", () => jump(+pageSel.value));
+  const stopClock = readingClock();
+  window.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("pointerdown", onAct);
+  window.addEventListener("keydown", onAct);
+  window.addEventListener("resize", onResize);
+  cleanup = () => {
+    over = true; stopClock(); pages?.close();
+    window.removeEventListener("scroll", onScroll);
+    window.removeEventListener("pointerdown", onAct);
+    window.removeEventListener("keydown", onAct);
+    window.removeEventListener("resize", onResize);
+    flushProgress();
+    R = null;
+  };
+  try {
+    const shown = await showPages(box, pdf);
+    if (over) return shown.close();
+    pages = shown; loading.remove(); jump(at); mark();
+  } catch (e) {
+    if (over || location.hash !== here) return;
+    console.error(e); loading.className = "error pdf-loading"; loading.textContent = "The pages of this PDF can't be shown.";
+  }
 }
 
 function showSection(i, scrollToBlock) {
@@ -657,7 +735,7 @@ async function flushProgress() {
 }
 
 async function paintSaved() {
-  if (!HL || !R) return;
+  if (!HL || !R || R.book.lang === "tr") return;
   const words = await db.getAll("words");
   const keys = new Set(words.filter((w) => w.lang === R.book.lang && !/\s/.test(w.key)).map((w) => w.key));
   const ranges = [];
@@ -1663,6 +1741,7 @@ async function renderSettings() {
       for (const s of STORES) if (data[s] !== undefined && !(Array.isArray(data[s]) && data[s].every((x) => x && typeof x[key[s] || "id"] === "string"))) throw new Error("This backup is damaged, so nothing was changed.");
       const n = (s) => (data[s] || []).length;
       if (await dialog("Restore this backup?", h("p", {}, `It has ${n("books")} books and ${n("words")} saved words. Anything on this device with the same entry is replaced; the rest stays.`), [{ label: "Cancel" }, { label: "Restore", value: "yes", class: "primary" }]) !== "yes") return;
+      for (const c of data.content || []) if (typeof c.pdf === "string") c.pdf = await (await fetch("data:application/pdf;base64," + c.pdf)).arrayBuffer();
       for (const s of STORES) if (data[s]) await db.putMany(s, data[s]);
       if (data.settings && typeof data.settings === "object") { const { email: _, online: __, aiOk: ___, ...rest } = data.settings; settings = { ...settings, ...rest }; saveSettings(); }
       toast("Backup restored");
@@ -1675,7 +1754,11 @@ async function renderSettings() {
       h("button", { class: "btn", onclick: async () => {
         const { email: _, ...safe } = settings;
         const data = { app: "leselupe", version: 2, exportedAt: new Date().toISOString(), settings: safe };
-        for (const s of STORES) data[s] = await db.getAll(s);
+        for (const s of STORES) if (s !== "content") data[s] = await db.getAll(s);
+        // Pages of books from the school are loaded again after restoring; own PDFs go into the backup.
+        const online = new Set(data.books.filter((b) => b.source === "online" && b.pages).map((b) => b.id));
+        data.content = [];
+        for (const b of data.books) { const c = !online.has(b.id) && await db.get("content", b.id); if (c) data.content.push(c.pdf ? { ...c, pdf: await toBase64(c.pdf) } : c); }
         download(`leselupe-backup-${today()}.json`, JSON.stringify(data), "application/json");
       } }, "Download backup"),
       backupIn, h("button", { class: "btn", onclick: () => backupIn.click() }, "Restore backup")));

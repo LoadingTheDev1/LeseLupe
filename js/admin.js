@@ -1,5 +1,6 @@
 // The admin page (#/admin): log in, put a book online for everyone, replace or remove one. app.js passes in its helpers as `ui`.
-import { importFile, buildSections } from "./importers.js";
+import { importFile, buildSections, asPages } from "./importers.js";
+import { previews } from "./pages.js";
 import { recognize } from "./recognize.js";
 import { countWords } from "./text.js";
 import * as online from "./online.js";
@@ -37,7 +38,7 @@ export async function renderAdmin(ui) {
   function list(books, allowed) {
     const schoolBook = (id) => catalog.books.find((c) => c.id === id), gradeOf = (b) => schoolBook(b.catalogId)?.grade || b.grade;
     const line = (title, author, lang, state, buttons) => h("li", { class: "admin-row" }, h("div", {}, h("strong", { lang }, title), h("p", { class: "fine" }, author), state), h("div", { class: "row-actions" }, buttons));
-    const onlineRow = (b) => line(b.title, b.author, b.lang, [h("p", { class: "admin-on" }, `Online for everyone, ${b.words.toLocaleString("en")} words`), h("p", { class: "fine" }, "Permission: " + (allowed[b.id] || "not noted"))],
+    const onlineRow = (b) => line(b.title, b.author, b.lang, [h("p", { class: "admin-on" }, `Online for everyone, ${b.pages ? b.pages + " original pages" : b.words.toLocaleString("en") + " words"}`), h("p", { class: "fine" }, "Permission: " + (allowed[b.id] || "not noted"))],
       [h("button", { class: "btn small", "aria-label": `Change the file of ${b.title}`, onclick: () => choose({ old: b }) }, "Change file"), h("button", { class: "btn small danger", "aria-label": `Remove ${b.title}`, onclick: () => remove(b) }, "Remove")]);
     const missing = (c) => line(c.title, c.author, c.lang, h("p", { class: "fine" }, c.bundled ? "Already built into the app" : "Not online: students add their own copy"),
       h("button", { class: "btn small primary", "aria-label": `Add a file for ${c.title}`, onclick: () => choose({ school: c }) }, c.bundled ? "Use my file" : "Add file"));
@@ -61,7 +62,7 @@ export async function renderAdmin(ui) {
       const f = input.files[0]; input.remove();
       if (!f) return;
       busy(`Reading ${f.name}…`);
-      try { const book = await importFile(f, (m) => busy(m)); busy(null); form(book, f.name, old, school); } catch (e) { await fail(e); }
+      try { const book = await importFile(f, (m) => busy(m), { pages: true }); busy(null); form(book, f.name, old, school); } catch (e) { await fail(e); }
     });
     wrap.append(input); input.click();
   }
@@ -87,15 +88,27 @@ export async function renderAdmin(ui) {
       try {
         const data = await online.pack({ blocks: book.blocks });
         if (data.length > online.MAX_DATA) throw new Error("This book is too big to put online.");
-        await online.publish({ ...(old ? { id: old.id } : {}), title: title.value.trim(), author: author.value.trim(), lang: lang.value, grade: shelf.value, catalogId: which.value || null, words, permission: how === "free" ? "Free to share (copyright ended or open licence)" : proof.value.trim(), data });
+        const file = asPages(book, lang.value) ? { ...await online.sendPdf(book.pdf, (p) => busy(`Uploading the pages, ${Math.round(p * 100)}%`)), pages: book.pageCount } : {};
+        await online.publish({ ...(old ? { id: old.id } : {}), title: title.value.trim(), author: author.value.trim(), lang: lang.value, grade: shelf.value, catalogId: which.value || null, words, permission: how === "free" ? "Free to share (copyright ended or open licence)" : proof.value.trim(), data, ...file });
         busy(null); toast(`“${title.value.trim()}” is online for everyone.`); grade = shelf.value; await draw();
       } catch (x) { go.disabled = false; await fail(x); }
     } }, field("School book", which), field("Title", title), field("Author", author), field("Language of the text", lang), field("Show in", shelf),
       h("fieldset", {}, h("legend", {}, "Why may this book be public?"), radio("free", "The copyright has ended (the author, and any translator, died more than 70 years ago) or it has an open licence"), radio("written", "The publisher allowed in writing that anyone on the internet can read it"), proofField),
       h("div", { class: "row-actions" }, go, h("button", { class: "btn", type: "button", onclick: draw }, "Cancel")));
-    wrap.replaceChildren(h("h1", {}, old ? "Change the file" : "Check the book"), h("p", { class: "fine" }, `${fileName}: ${words.toLocaleString("en")} words, ${sections.length} ${sections.length === 1 ? "chapter" : "chapters"}`), mixUp, f,
-      h("h2", { class: "shelf-title" }, "How the text looks"), h("p", { class: "fine" }, "Three places in the book. If the text is scrambled here, it will be scrambled for students too."),
-      h("div", { class: "admin-sample", lang: book.lang }, [0, .4, .8].map((at) => h("div", {}, book.blocks.slice(Math.floor(book.blocks.length * at)).slice(0, 4).map((b) => h("p", { class: b.h ? "head" : "" }, b.s.length > 320 ? b.s.slice(0, 320) + "…" : b.s))))));
+    const info = h("p", { class: "fine" }), look = h("div");
+    let turn = 0;
+    const showLook = async () => {
+      const pages = asPages(book, lang.value), mine = ++turn;
+      info.textContent = `${fileName}: ` + (pages ? `${book.pageCount} ${book.pageCount === 1 ? "page" : "pages"}, shown as in the PDF` : `${words.toLocaleString("en")} words, ${sections.length} ${sections.length === 1 ? "chapter" : "chapters"}`);
+      if (!pages) return look.replaceChildren(h("h2", { class: "shelf-title" }, "How the text looks"), h("p", { class: "fine" }, "Three places in the book. If the text is scrambled here, it will be scrambled for students too."),
+        h("div", { class: "admin-sample", lang: book.lang }, [0, .4, .8].map((at) => h("div", {}, book.blocks.slice(Math.floor(book.blocks.length * at)).slice(0, 4).map((b) => h("p", { class: b.h ? "head" : "" }, b.s.length > 320 ? b.s.slice(0, 320) + "…" : b.s))))));
+      const shots = h("div", { class: "admin-pages" }, h("p", { class: "fine" }, "Drawing the pages…"));
+      look.replaceChildren(h("h2", { class: "shelf-title" }, "How the pages look"), h("p", { class: "fine" }, lang.value === "tr" ? "Turkish PDFs are shown as they are, without translation." : "This PDF is a scan, so students see its pages but can't tap words."), shots);
+      try { const got = await previews(book.pdf.slice(0), [1, Math.ceil(book.pageCount * .4), Math.ceil(book.pageCount * .8)]); if (mine === turn) shots.replaceChildren(...got); } catch (e) { if (mine === turn) shots.replaceChildren(h("p", { class: "error" }, "The pages of this PDF can't be drawn.")); }
+    };
+    lang.addEventListener("change", showLook); which.addEventListener("change", showLook);
+    wrap.replaceChildren(h("h1", {}, old ? "Change the file" : "Check the book"), info, mixUp || "", f, look);
+    showLook();
     window.scrollTo(0, 0);
   }
 

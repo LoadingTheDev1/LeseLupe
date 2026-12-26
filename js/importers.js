@@ -7,14 +7,18 @@ function looksLikeHeading(s) {
 }
 const HEADING_WORD = /^(kapitel|chapter|teil|part|buch|book|abschnitt|section|capítulo|capitulo|chapitre|capitolo|hoofdstuk|bölüm|rozdział|kapitlet|prolog|prologue|epilog|epilogue|vorwort|nachwort|einleitung|preface|introduction)\b/i;
 
-export async function importFile(file, onProgress = () => {}) {
+/** Books that are read as real pages: Turkish PDFs (nothing to translate at this school) and scans (nothing to tap). */
+export const asPages = (book, lang) => !!book.pdf && (lang === "tr" || !book.blocks.length);
+/** With {pages: true} a PDF also comes back as `pdf` and `pageCount`, and a scan has no blocks instead of failing. */
+export async function importFile(file, onProgress = () => {}, { pages = false } = {}) {
   const name = file.name || "Untitled";
   const ext = (name.split(".").pop() || "").toLowerCase();
   let book;
   const buf = await file.arrayBuffer();
   const magic = String.fromCharCode(...new Uint8Array(buf, 0, Math.min(1024, buf.byteLength)));
   if (magic.includes("%PDF-")) {
-    book = await parsePdf(buf, onProgress);
+    book = await parsePdf(pages ? buf.slice(0) : buf, onProgress, pages); // pdf.js empties what it is given
+    if (pages) book.pdf = buf;
   } else if (ext === "epub" || (magic.startsWith("PK") && magic.includes("epub"))) {
     book = await parseEpub(buf, onProgress);
   } else if (ext === "txt" || ext === "text" || file.type.startsWith("text/")) {
@@ -40,10 +44,10 @@ const JOINS = /^(?!(?:und|oder|bis|sowie|and|or|ve|veya)\s)\p{Ll}/u;
 export function finalizeBook(book) {
   let blocks = book.blocks.filter((b) => b.s && b.s.trim());
   blocks = stripGutenbergBoilerplate(blocks);
-  if (!blocks.length) throw new Error("No readable text was found in this file.");
-  const sample = blocks.slice(0, 300).map((b) => b.s).join(" ");
+  if (!blocks.length && !book.pdf) throw new Error("No readable text was found in this file.");
+  const sample = blocks.slice(0, 300).map((b) => b.s).join(" ") || book.title || "";
   const lang = normalizeLang(book.lang) || guessLanguage(sample);
-  return { title: (book.title || "Untitled").trim(), author: (book.author || "").trim(), lang, blocks };
+  return { title: (book.title || "Untitled").trim(), author: (book.author || "").trim(), lang, blocks, ...(book.pdf ? { pdf: book.pdf, pageCount: book.pageCount } : {}) };
 }
 
 function normalizeLang(code) {
@@ -245,7 +249,7 @@ export function markBreaks(lines) {
   });
 }
 
-export async function parsePdf(buf, onProgress = () => {}) {
+export async function parsePdf(buf, onProgress = () => {}, scanOk = false) {
   const pdfjs = await import("../vendor/pdf.min.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdf.worker.min.mjs", import.meta.url).href;
   const doc = await pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise.catch((e) => {
@@ -260,6 +264,8 @@ export async function parsePdf(buf, onProgress = () => {}) {
 
   let lines = []; // {s, y, h, page, x, r}: r is where the line ends
   let totalChars = 0;
+  const pageCount = doc.numPages;
+  const noText = (why) => { if (!scanOk) throw new Error(why); return { title, author, lang: "", blocks: [], pageCount }; };
   for (let p = 1; p <= doc.numPages; p++) {
     onProgress(`Reading page ${p} of ${doc.numPages}`);
     const page = await doc.getPage(p);
@@ -287,7 +293,7 @@ export async function parsePdf(buf, onProgress = () => {}) {
     page.cleanup();
   }
   if (totalChars < 25 * doc.numPages) {
-    throw new Error(SCAN);
+    return noText(SCAN);
   }
   // Very little text: photos or handwriting with a few typed words are scans too.
   if (totalChars < 120 * doc.numPages) {
@@ -298,11 +304,11 @@ export async function parsePdf(buf, onProgress = () => {}) {
       // Handwriting is stored as pictures or as very many drawn lines.
       if (ops.fnArray.some((f) => f === O.paintImageXObject || f === O.paintInlineImageXObject || f === O.paintImageMaskXObject) || ops.fnArray.filter((f) => f === O.constructPath).length > 150) pictures++;
     }
-    if (pictures >= some / 2) throw new Error(SCAN);
+    if (pictures >= some / 2) return noText(SCAN);
   }
   for (const l of lines) l.s = cleanGlyphs(l.s);
   const all = lines.map((l) => l.s).join(""), odd = (all.match(/[\uE000-\uF8FF\uFFFD\u0000-\u0008]/g) || []).length;
-  if (odd > all.length * 0.1) throw new Error("The letters in this PDF are stored in a way that can't be read as text. Try another PDF or an EPUB of the book.");
+  if (odd > all.length * 0.1) return noText("The letters in this PDF are stored in a way that can't be read as text. Try another PDF or an EPUB of the book.");
   lines = joinRows(lines);
 
   // Page numbers and running headers sit at the top or bottom edge of a page, at the same height on many pages.
@@ -401,7 +407,7 @@ export async function parsePdf(buf, onProgress = () => {}) {
     else para += " " + s;
   }
   flush();
-  return { title, author, lang: "", blocks };
+  return { title, author, lang: "", blocks, pageCount };
 }
 
 // ---------- book structure ----------
