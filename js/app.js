@@ -124,7 +124,7 @@ let settings = {
   email: "",
   tapMode: "word",
   lastList: "My words",
-  pageZoom: 1, // real pages: 1 = as wide as the screen, "page" = the whole page fits
+  zoom: "page", // real pages: "page" = the whole page fits the screen, 1 = as wide as the screen
   autoSentence: false, // sentence translation in the word popup is a button unless turned on
 };
 async function loadSettings() {
@@ -650,15 +650,15 @@ function readingClock() {
 /** The reader for books shown as their real PDF pages. With `tap`, words on the page can be looked up. */
 async function renderPages(book, pdf, tap = false, switcher = null) {
   const count = book.pages, here = location.hash;
-  let tapCount = 0, at = Math.min(count - 1, book.progress?.block || 0), pages = null, queued = false, over = false;
+  let fitted = false, tapCount = 0, at = Math.min(count - 1, book.progress?.block || 0), pages = null, queued = false, over = false;
   R = { book, pendingSecs: 0, lastActivity: Date.now() };
   // Zoom: 1 = as wide as the screen. The place in the middle of the screen stays where it is.
   const STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
   const smaller = h("button", { class: "btn small", "aria-label": "Zoom out", onclick: () => step(-1) }, "−"), bigger = h("button", { class: "btn small", "aria-label": "Zoom in", onclick: () => step(1) }, "+");
-  const fitBtn = h("button", { class: "btn small fit", onclick: () => zoomTo(settings.pageZoom === "page" ? 1 : "page") });
+  const fitBtn = h("button", { class: "btn small fit", onclick: () => zoomTo(settings.zoom === "page" ? 1 : "page") });
   const fullWidth = () => Math.min(900, scroller.clientWidth - 20);
   const zoomNow = () => {
-    if (settings.pageZoom !== "page") return +settings.pageZoom || 1;
+    if (settings.zoom !== "page") return +settings.zoom || 1;
     const r = pages?.slots[at]?.el.getBoundingClientRect(), nav = $(".secnav").getBoundingClientRect().height;
     return r?.width ? Math.max(0.3, Math.min(1, ((window.innerHeight - topOffset() - nav - 16) * r.width) / r.height / fullWidth())) : 1;
   };
@@ -666,7 +666,7 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
     const z = zoomNow();
     box.style.width = Math.round(fullWidth() * z) + "px";
     fitBtn.textContent = Math.round(z * 100) + "%";
-    fitBtn.setAttribute("aria-label", settings.pageZoom === "page" ? "Fit the width of the screen" : "Show the whole page");
+    fitBtn.setAttribute("aria-label", settings.zoom === "page" ? "Fit the width of the screen" : "Show the whole page");
     fitBtn.title = fitBtn.getAttribute("aria-label");
     smaller.disabled = z <= STEPS[0]; bigger.disabled = z >= STEPS.at(-1);
   };
@@ -674,7 +674,7 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
     if (!pages) return;
     const s = pages.slots[at], mid = topOffset() + (window.innerHeight - topOffset()) * 0.4, before = s.el.getBoundingClientRect();
     const fy = (mid - before.top) / before.height, fx = (scroller.scrollLeft + scroller.clientWidth / 2) / scroller.scrollWidth;
-    settings.pageZoom = z; saveSettings(); closeSheet(); applyZoom();
+    settings.zoom = z; saveSettings(); closeSheet(); applyZoom();
     scroller.scrollLeft = fx * scroller.scrollWidth - scroller.clientWidth / 2;
     if (z === "page") jump(at); else { const r = s.el.getBoundingClientRect(); window.scrollTo(0, window.scrollY + r.top + fy * r.height - mid); }
     mark();
@@ -699,7 +699,7 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
     pctEl.textContent = Math.round(pct) + "%"; barFill.style.width = pct + "%"; pageSel.value = String(at); prevBtn.disabled = at === 0; nextBtn.disabled = at === count - 1;
   };
   const onAct = () => { if (R) R.lastActivity = Date.now(); };
-  const onScroll = () => { onAct(); if (!queued) { queued = true; requestAnimationFrame(mark); } };
+  const onScroll = () => { onAct(); if (R && Date.now() - opened > 3000) fitted = true; if (!queued) { queued = true; requestAnimationFrame(mark); } };
   const put = (el, boxes, cls) => boxes.map((b) => { const m = h("span", { class: "pdf-mark " + cls, style: { left: b.left * 100 + "%", top: b.top * 100 + "%", width: (b.right - b.left) * 100 + "%", height: (b.bottom - b.top) * 100 + "%" } }); el.append(m); return m; });
   // Words saved from any book get a dotted line, as in the text view.
   const underline = async (i) => {
@@ -731,8 +731,8 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
   // Turning the iPad changes the height of every page, so go back to the same one.
   let width = window.innerWidth;
   const onResize = () => { if (window.innerWidth === width) return; width = window.innerWidth; const keep = at; requestAnimationFrame(() => { if (over) return; applyZoom(); jump(keep); }); };
-  pageSel.addEventListener("change", () => jump(+pageSel.value));
-  const stopClock = readingClock();
+  pageSel.addEventListener("change", () => { fitted = true; jump(+pageSel.value); });
+  const stopClock = readingClock(), opened = Date.now();
   window.addEventListener("scroll", onScroll, { passive: true });
   window.addEventListener("pointerdown", onAct);
   window.addEventListener("keydown", onAct);
@@ -747,7 +747,11 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
     R = null;
   };
   try {
-    const shown = await showPages(box, pdf, tap ? { onDrawn: (i) => underline(i).catch(console.error) } : {});
+    const shown = await showPages(box, pdf, { onDrawn: (i) => {
+      if (tap) underline(i).catch(console.error);
+      // The page where the reader starts can have another shape than the cover, which is only known once it is drawn.
+      if (!fitted && pages && i === at) { fitted = true; if (settings.zoom === "page") { applyZoom(); jump(at); } }
+    } });
     if (over) return shown.close();
     pages = shown; applyZoom(); if (tap) box.classList.add("tap"); loading.remove(); jump(at); mark();
   } catch (e) {
