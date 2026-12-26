@@ -8,7 +8,7 @@ import * as engine from "./engine.js";
 import { lookup, toTurkish, englishStems } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
 import { textWords } from "./textwords.js";
-import { makePages, onSwipe } from "./flip.js";
+import { bookSize, makePages, onSwipe, splitsWords, turnPage } from "./flip.js";
 import { BOOKS_URL, knownBooks, refreshBooks, fetchBook } from "./online.js";
 import { renderAdmin } from "./admin.js";
 import { GAMES, play } from "./games.js";
@@ -160,7 +160,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v25"; // the same as VERSION in sw.js
+const APP = "leselupe-v26"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, "Made by ", h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -581,8 +581,8 @@ async function renderReader(id) {
 
   const pctEl = h("span", { class: "pct" }, "0%");
   // One page at a time: `flow` holds the chapter, `article` is the sheet of paper around it.
-  const flow = h("div", { class: "flow" }), leafNo = h("div", { class: "leaf-no" });
-  const article = h("article", { class: "page", lang: book.lang, id: "page" }, flow, leafNo), stage = h("div", { class: "stage" }, article);
+  const flow = h("div", { class: "flow" }), leafHead = h("div", { class: "leaf-head", "aria-hidden": "true" }, h("span"), h("span")), leafNo = h("div", { class: "leaf-no" }, h("span"), h("span"));
+  const article = h("article", { class: "page", lang: book.lang, id: "page" }, leafHead, flow, leafNo), bookEl = h("div", { class: "book" }, article), stage = h("div", { class: "stage" }, bookEl);
   const barFill = h("span");
   const prevBtn = h("button", { class: "btn small", onclick: () => flip(-1) }, icon("prev"), "Previous");
   const nextBtn = h("button", { class: "btn small", onclick: () => flip(1) }, "Next", icon("next"));
@@ -597,8 +597,9 @@ async function renderReader(id) {
     stage,
     h("nav", { class: "secnav", "aria-label": "Pages" }, prevBtn, h("div", { class: "bar thin" }, barFill), nextBtn),
     selBtn));
-  R.els = { tocSel, article, flow, leafNo, pctEl, barFill, prevBtn, nextBtn, selBtn };
+  R.els = { tocSel, stage, bookEl, article, flow, leafHead, leafNo, pctEl, barFill, prevBtn, nextBtn, selBtn };
   R.pager = makePages(flow);
+  article.classList.toggle("even", splitsWords(book.lang));
 
   // start where the reader left off
   const startBlock = book.progress?.block || 0;
@@ -641,9 +642,9 @@ async function renderReader(id) {
   let again = 0;
   const redo = () => { closeSheet(); cancelAnimationFrame(again); again = requestAnimationFrame(relayout); };
   const onFont = () => relayout(); // the word window can load a font too, so it stays open
-  let size = article.clientWidth + "x" + article.clientHeight;
-  const watch = new ResizeObserver(() => { const now = article.clientWidth + "x" + article.clientHeight; if (now !== size) { size = now; redo(); } });
-  watch.observe(article);
+  let size = stage.clientWidth + "x" + stage.clientHeight;
+  const watch = new ResizeObserver(() => { const now = stage.clientWidth + "x" + stage.clientHeight; if (now !== size) { size = now; redo(); } });
+  watch.observe(stage);
   typePanel.addEventListener("input", redo);
   document.fonts?.addEventListener?.("loadingdone", onFont);
   const onSel = () => {
@@ -799,7 +800,7 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
 }
 
 /** Opens a chapter. `where` is a paragraph { i, off }, "end" for its last page, or null for its first. */
-function showSection(i, where = null, direction = 0) {
+function showSection(i, where = null) {
   const s = R.sections[i];
   R.sec = i;
   closeSheet();
@@ -812,10 +813,19 @@ function showSection(i, where = null, direction = 0) {
   if (i === R.sections.length - 1) flow.append(h("div", { class: "endnav" }, "End of the book."));
   tocSel.value = String(i);
   paintSaved();
-  R.pager.layout();
-  R.pager.go(where === "end" ? R.pager.count - 1 : where ? R.pager.leafOfPlace(where.i, where.off) : 0, direction);
+  layoutBook();
+  R.pager.go(where === "end" ? R.pager.count - 1 : where ? R.pager.viewOfPlace(where.i, where.off) : 0);
   R.place = where?.i != null ? where : R.pager.place();
   updateProgress();
+}
+/** Sizes the paper for this screen and lays the text out on it. */
+function layoutBook() {
+  const { stage, article } = R.els, st = getComputedStyle(stage);
+  const { per, page, height, margin } = bookSize(Math.floor(stage.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight)), Math.floor(stage.clientHeight - parseFloat(st.paddingTop) - parseFloat(st.paddingBottom)));
+  article.classList.toggle("spread", per === 2);
+  article.style.width = page * per + "px"; article.style.height = height + "px";
+  article.style.setProperty("--margin", margin + "px");
+  R.pager.layout(per, page - 2 * margin, 2 * margin);
 }
 /** One page forward (1) or back (-1), into the next chapter if needed. */
 function flip(d) {
@@ -823,16 +833,14 @@ function flip(d) {
   const { pager } = R;
   if (pager.at + d >= 0 && pager.at + d < pager.count) {
     closeSheet();
-    pager.go(pager.at + d, d);
-    R.place = pager.place();
-    updateProgress();
-  } else if (R.sections[R.sec + d]) showSection(R.sec + d, d < 0 ? "end" : null, d);
+    turnPage(R.els.bookEl, R.els.article, d, () => { pager.go(pager.at + d); R.place = pager.place(); updateProgress(); });
+  } else if (R.sections[R.sec + d]) { closeSheet(); turnPage(R.els.bookEl, R.els.article, d, () => showSection(R.sec + d, d < 0 ? "end" : null)); }
 }
 /** After turning the iPad or changing the text size: new pages, same place. */
 function relayout() {
   if (!R?.pager) return;
-  R.pager.layout();
-  R.pager.go(R.pager.leafOfPlace(R.place.i, R.place.off));
+  layoutBook();
+  R.pager.go(R.pager.viewOfPlace(R.place.i, R.place.off));
   updateProgress();
 }
 
@@ -841,6 +849,7 @@ function topOffset() {
   return bar ? bar.getBoundingClientRect().bottom : 0;
 }
 
+let saveSoon = 0;
 function updateProgress() {
   if (!R?.pager) return;
   const { pager, place, els } = R, last = pager.at === pager.count - 1, lastSec = R.sec === R.sections.length - 1;
@@ -855,11 +864,18 @@ function updateProgress() {
   if (pct >= 99.5 && !p.finishedAt) p.finishedAt = Date.now();
   els.pctEl.textContent = Math.round(pct) + "%";
   els.barFill.style.width = pct + "%";
-  els.leafNo.textContent = `${pager.at + 1} / ${pager.count}`;
-  els.leafNo.setAttribute("aria-label", `Page ${pager.at + 1} of ${pager.count} in this chapter`);
+  // Page numbers, and on top the book on the left page and the chapter on the right one. A chapter starts without them.
+  const first = pager.at * pager.per + 1, nos = els.leafNo.children, heads = els.leafHead.children;
+  nos[0].textContent = `${first} / ${pager.sheets}`;
+  nos[1].textContent = pager.per === 2 && first < pager.sheets ? `${first + 1} / ${pager.sheets}` : "";
+  heads[0].textContent = pager.at === 0 ? "" : pager.per === 2 ? R.book.title : R.sections[R.sec].title;
+  heads[1].textContent = pager.at === 0 || pager.per === 1 ? "" : R.sections[R.sec].title;
   els.prevBtn.disabled = pager.at === 0 && R.sec === 0;
   els.nextBtn.disabled = last && lastSec;
   R.dirty = true;
+  // Save the place soon after a turn, also when the app is closed right away.
+  clearTimeout(saveSoon);
+  saveSoon = setTimeout(() => { if (R?.pager && R.dirty) { R.dirty = false; db.put("books", R.book).catch(() => {}); } }, 400);
 }
 
 async function tick() {

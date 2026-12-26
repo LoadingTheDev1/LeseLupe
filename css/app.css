@@ -24,6 +24,7 @@
   --danger: #b3261a; --edge: #004296;
   --shadow: 0 1px 3px rgba(8, 28, 64, 0.12), 0 14px 36px rgba(8, 28, 64, 0.2);
   --radius: 3px;
+  --desk: #dfe6f0; --cover: #004296; --paper: #fffdf6; --paper-ink: #1f1b16; --paper-soft: #7a7061; --paper-edge: #d5ccb9;
   --serif: "Literata", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   --sans: "Plex", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: "Barlow Condensed", "Arial Narrow", "Plex", sans-serif;
@@ -37,6 +38,7 @@
     --bg: #0b1322; --surface: #131e33; --surface-2: #1e2c47; --ink: #eaf0fa; --ink-2: #c0cbde; --muted: #93a2bc; --line: #2a3a58;
     --hero: #06306c; --hero-ink: #ffffff; --head: #06306c; --head-ink: #ffffff; --accent: #8dbbff; --accent-ink: #0b1322; --accent-soft: #1b3763;
     --mark: #8dbbff; --mark-ink: #0b1322; --saved: rgba(141, 187, 255, 0.14); --saved-line: #6f9fe6; --danger: #ff9a8a; --edge: #3f5b8a;
+    --desk: #0b1322; --cover: #0a3b80; --paper: #17223a; --paper-ink: #dfe6f2; --paper-soft: #8b99b2; --paper-edge: #2c3b58;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 36px rgba(0, 0, 0, 0.55);
     color-scheme: dark;
   }
@@ -45,6 +47,7 @@
     --bg: #0b1322; --surface: #131e33; --surface-2: #1e2c47; --ink: #eaf0fa; --ink-2: #c0cbde; --muted: #93a2bc; --line: #2a3a58;
     --hero: #06306c; --hero-ink: #ffffff; --head: #06306c; --head-ink: #ffffff; --accent: #8dbbff; --accent-ink: #0b1322; --accent-soft: #1b3763;
     --mark: #8dbbff; --mark-ink: #0b1322; --saved: rgba(141, 187, 255, 0.14); --saved-line: #6f9fe6; --danger: #ff9a8a; --edge: #3f5b8a;
+    --desk: #0b1322; --cover: #0a3b80; --paper: #17223a; --paper-ink: #dfe6f2; --paper-soft: #8b99b2; --paper-edge: #2c3b58;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 36px rgba(0, 0, 0, 0.55);
     color-scheme: dark;
 }
@@ -52,6 +55,7 @@
   --bg: #f3e8d2; --surface: #faf2e1; --surface-2: #e8dabd; --ink: #33271a; --ink-2: #574632; --muted: #75624a; --line: #d6c4a0;
   --hero: #004296; --hero-ink: #ffffff; --head: #004296; --head-ink: #ffffff; --accent: #004296; --accent-ink: #ffffff; --accent-soft: #d5dde6;
   --mark: #b4cbe8; --mark-ink: #1b2740; --saved: rgba(0, 66, 150, 0.1); --saved-line: #5b7fb5; --danger: #9b3424; --edge: #004296;
+  --desk: #dfcfad; --paper: #faf2e1; --paper-ink: #33271a; --paper-soft: #7d6a50; --paper-edge: #d3c09a;
 }
 .l-de { --c: var(--de); --c-ink: var(--de-ink); }
 .l-en { --c: var(--en); --c-ink: var(--en-ink); }
@@ -296,38 +300,50 @@ body.dragging .drop-hint { display: grid; }
 .rbar .pct { min-width: 38px; text-align: right; color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .type-panel { position: fixed; z-index: 25; top: 60px; right: 12px; width: min(300px, calc(100vw - 24px)); padding: 16px; display: grid; gap: 14px; box-shadow: var(--shadow); }
 
-/* The text lies on sheets of paper that flip (js/flip.js), like the real pages of a PDF. */
+/* Text books look like an open book (js/flip.js): paper, a spine, the edges of the other pages and the cover behind. */
 .reader.flip { display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
 .reader.flip > .rbar, .reader.flip > .secnav { flex: none; }
-.stage { flex: 1; min-height: 0; display: flex; justify-content: center; padding: 14px 16px; overflow: hidden; }
-.flow { flex: 1; min-height: 0; overflow: hidden; column-fill: auto; orphans: 2; widows: 2; }
-.leaf-no { flex: none; padding-top: 10px; text-align: center; font: 0.8rem/1.4 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 18px 24px; overflow: hidden; background: var(--desk); }
+.book { position: relative; perspective: 2600px; }
+.book::before { content: ""; position: absolute; inset: -7px -10px -7px -3px; border-radius: 3px 7px 7px 3px; background: var(--cover); box-shadow: 0 10px 30px rgb(0 0 0 / .32), 0 2px 6px rgb(0 0 0 / .25); }
+.book:has(.spread)::before { left: -10px; border-radius: 7px; }
 .page {
-  display: flex; flex-direction: column;
-  width: min(42em, 100%); padding: 48px clamp(28px, 9%, 84px) 14px;
-  background: var(--surface); color: var(--ink);
-  box-shadow: 0 0 0 1px var(--line), 0 2px 10px rgb(0 0 0 / .08);
+  position: relative; display: flex; flex-direction: column;
+  padding: 18px var(--margin, 28px) 12px;
+  border-radius: 1px 4px 4px 1px; background-color: var(--paper); color: var(--paper-ink);
+  background-image: linear-gradient(to right, rgb(60 45 20 / .2), rgb(60 45 20 / .07) 1.6%, transparent 6%);
+  box-shadow: 1px 0 0 var(--paper-edge), 2px 0 0 var(--paper), 3px 0 0 var(--paper-edge), 4px 0 0 var(--paper), 5px 0 0 var(--paper-edge);
   font-family: var(--serif); font-size: var(--read-size); line-height: var(--read-lh);
   hyphens: auto; -webkit-hyphens: auto; overflow-wrap: break-word;
   cursor: text;
 }
-/* "Auto" on a dark device keeps white paper with the light colours. Only choosing "Dark" makes the page dark. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .page {
-    --bg: #ffffff; --surface: #ffffff; --surface-2: #edf2f9; --ink: #0b1a33; --ink-2: #33435e; --muted: #5a6880; --line: #cfd9e8;
-    --accent: #004296; --accent-ink: #ffffff; --accent-soft: #dce8fa; --edge: #004296;
-    --mark: #b3d1ff; --mark-ink: #0b1a33; --saved: rgba(0, 66, 150, 0.09); --saved-line: #5b8bd0; --danger: #b3261a;
-    color-scheme: light;
-  }
+.page.spread {
+  border-radius: 4px;
+  background-image: linear-gradient(to right, transparent 44%, rgb(60 45 20 / .06) 48%, rgb(60 45 20 / .24) 49.9%, rgb(60 45 20 / .3) 50%, rgb(60 45 20 / .2) 50.2%, rgb(60 45 20 / .05) 52.5%, transparent 56%);
+  box-shadow: 1px 0 0 var(--paper-edge), 2px 0 0 var(--paper), 3px 0 0 var(--paper-edge), 4px 0 0 var(--paper), 5px 0 0 var(--paper-edge), -1px 0 0 var(--paper-edge), -2px 0 0 var(--paper), -3px 0 0 var(--paper-edge), -4px 0 0 var(--paper), -5px 0 0 var(--paper-edge);
 }
-.page p { margin: 0 0 0.85em; text-align: start; }
-.page h2 { break-after: avoid; break-inside: avoid; font-size: 1.9em; margin: 1.2em 0 0.6em; line-height: 1.05; hyphens: manual; }
-.page h2:first-child { margin-top: 0.4em; }
+.page.turning { position: absolute; inset: 0; pointer-events: none; backface-visibility: hidden; -webkit-backface-visibility: hidden; will-change: transform; }
+.flow { flex: 1; min-height: 0; overflow: hidden; column-fill: auto; orphans: 2; widows: 2; }
+.flow .blank { break-before: column; height: 1px; }
+.leaf-head, .leaf-no { flex: none; display: flex; gap: calc(var(--margin) * 2); text-align: center; font-size: 0.8rem; line-height: 1.4; height: 1.4em; color: var(--paper-soft); }
+.leaf-head { margin-bottom: 14px; font-style: italic; }
+.leaf-no { margin-top: 10px; font-variant-numeric: tabular-nums; }
+.leaf-head span, .leaf-no span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.page:not(.spread) > :not(.flow) > span + span { display: none; }
+/* "Auto" on a dark device keeps light paper. Only choosing "Dark" makes the page dark. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .page { --paper: #fffdf6; --paper-ink: #1f1b16; --paper-soft: #7a7061; --paper-edge: #d5ccb9; --accent-soft: #dce8fa; --mark: #b3d1ff; --mark-ink: #0b1a33; --saved: rgba(0, 66, 150, 0.09); --saved-line: #5b8bd0; color-scheme: light; }
+}
+.page p { margin: 0; text-indent: 1.4em; text-align: start; }
+.page.even p { text-align: justify; } /* only where the browser can split words, otherwise there are big gaps */
+.page h2 + p, .page p:first-child { text-indent: 0; }
+.page h2 { break-after: avoid; break-inside: avoid; margin: 1.6em 0 1.3em; font-family: var(--serif); font-size: 1.45em; font-weight: 600; line-height: 1.25; letter-spacing: 0; text-align: center; text-wrap: balance; hyphens: manual; }
+.page h2:first-child { margin-top: 2.2em; }
 .page ::selection { background: var(--accent-soft); }
 ::highlight(lu-active) { background-color: var(--mark); color: var(--mark-ink); }
 ::highlight(lu-saved) { background-color: var(--saved); text-decoration: underline dotted var(--saved-line); text-decoration-thickness: 1.5px; text-underline-offset: 0.22em; }
 mark.lu-active { background: var(--mark); color: var(--mark-ink); }
-.endnav { margin: 2.4em 0 1em; padding-top: 1.4em; border-top: 1px solid var(--line); font-family: var(--sans); font-size: 1rem; display: flex; justify-content: center; }
+.endnav { break-inside: avoid; margin: 2.4em 0 1em; padding-top: 1.4em; border-top: 1px solid var(--line); font-family: var(--sans); font-size: 1rem; display: flex; justify-content: center; }
 .secnav {
   position: sticky; bottom: 0; z-index: 15;
   display: flex; align-items: center; gap: 12px;
@@ -356,12 +372,13 @@ mark.lu-active { background: var(--mark); color: var(--mark-ink); }
   .cover-author { line-height: 1.15; }
   .cover-author { font-size: 0.7rem; }
 
-  .stage { padding: 8px; }
-  .page { padding: 24px 18px 8px; }
-  .leaf-no { padding-top: 6px; }
+  .stage { padding: 14px 16px 14px 10px; }
+  .page { padding-top: 12px; padding-bottom: 8px; }
+  .leaf-head { margin-bottom: 8px; }
+  .leaf-no { margin-top: 6px; }
   .secnav .btn { padding: 6px 10px; }
 }
-@media (max-height: 520px) { .stage { padding: 6px 16px; } .page { padding-top: 14px; padding-bottom: 6px; } .leaf-no { padding-top: 2px; } }
+@media (max-height: 520px) { .stage { padding: 8px 18px 8px 12px; } .page { padding-top: 10px; padding-bottom: 4px; } .leaf-head { display: none; } .leaf-no { margin-top: 2px; } }
 @media (max-width: 480px) { .rbar .pct { display: none; } }
 @media (min-width: 701px) and (max-width: 900px) { .topbar { gap: 6px; } .topbar .tabs { gap: 0; } .topbar .tabs a { padding: 10px; gap: 6px; } }
 @media (max-width: 380px) {
