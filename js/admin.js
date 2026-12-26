@@ -1,5 +1,5 @@
 // The admin page (#/admin): log in, put a book online for everyone, replace or remove one. app.js passes in its helpers as `ui`.
-import { importFile, buildSections, asPages } from "./importers.js";
+import { importFile, buildSections, onlyPages } from "./importers.js";
 import { previews } from "./pages.js";
 import { recognize } from "./recognize.js";
 import { countWords } from "./text.js";
@@ -88,7 +88,8 @@ export async function renderAdmin(ui) {
       try {
         const data = await online.pack({ blocks: book.blocks });
         if (data.length > online.MAX_DATA) throw new Error("This book is too big to put online.");
-        const file = asPages(book, lang.value) ? { ...await online.sendPdf(book.pdf, (p) => busy(`Uploading the pages, ${Math.round(p * 100)}%`)), pages: book.pageCount } : {};
+        // A PDF that is too big can still go online as text, if it has text to read.
+        const file = book.pdf && (onlyPages(book, lang.value) || book.pdf.byteLength <= online.MAX_PDF) ? { ...await online.sendPdf(book.pdf, (p) => busy(`Uploading the pages, ${Math.round(p * 100)}%`)), pages: book.pageCount } : {};
         await online.publish({ ...(old ? { id: old.id } : {}), title: title.value.trim(), author: author.value.trim(), lang: lang.value, grade: shelf.value, catalogId: which.value || null, words, permission: how === "free" ? "Free to share (copyright ended or open licence)" : proof.value.trim(), data, ...file });
         busy(null); toast(`“${title.value.trim()}” is online for everyone.`); grade = shelf.value; await draw();
       } catch (x) { go.disabled = false; await fail(x); }
@@ -98,12 +99,14 @@ export async function renderAdmin(ui) {
     const info = h("p", { class: "fine" }), look = h("div");
     let turn = 0;
     const showLook = async () => {
-      const pages = asPages(book, lang.value), mine = ++turn;
-      info.textContent = `${fileName}: ` + (pages ? `${book.pageCount} ${book.pageCount === 1 ? "page" : "pages"}, shown as in the PDF` : `${words.toLocaleString("en")} words, ${sections.length} ${sections.length === 1 ? "chapter" : "chapters"}`);
-      if (!pages) return look.replaceChildren(h("h2", { class: "shelf-title" }, "How the text looks"), h("p", { class: "fine" }, "Three places in the book. If the text is scrambled here, it will be scrambled for students too."),
-        h("div", { class: "admin-sample", lang: book.lang }, [0, .4, .8].map((at) => h("div", {}, book.blocks.slice(Math.floor(book.blocks.length * at)).slice(0, 4).map((b) => h("p", { class: b.h ? "head" : "" }, b.s.length > 320 ? b.s.slice(0, 320) + "…" : b.s))))));
+      const only = onlyPages(book, lang.value), pages = only || (book.pdf && book.pdf.byteLength <= online.MAX_PDF), mine = ++turn;
+      const count = `${book.pageCount} ${book.pageCount === 1 ? "page" : "pages"}`, asText = `${words.toLocaleString("en")} words, ${sections.length} ${sections.length === 1 ? "chapter" : "chapters"}`;
+      info.textContent = `${fileName}: ` + (only ? `${count}, shown as in the PDF` : pages ? `${count}, ${asText}` : asText + (book.pdf ? `. The PDF is over ${online.MAX_PDF / 1e6} MB, so only its text goes online.` : ""));
       const shots = h("div", { class: "admin-pages" }, h("p", { class: "fine" }, "Drawing the pages…"));
-      look.replaceChildren(h("h2", { class: "shelf-title" }, "How the pages look"), h("p", { class: "fine" }, lang.value === "tr" ? "Turkish PDFs are shown as they are, without translation." : "This PDF is a scan, so students see its pages but can't tap words."), shots);
+      look.replaceChildren(...(pages ? [h("h2", { class: "shelf-title" }, "How the pages look"), h("p", { class: "fine" }, lang.value === "tr" ? "Turkish PDFs are shown as they are, without translation." : only ? "This PDF is a scan, so students see its pages but can't tap words." : "Students can tap words on these pages, or switch to the text below."), shots] : []),
+        ...(only ? [] : [h("h2", { class: "shelf-title" }, "How the text looks"), h("p", { class: "fine" }, "Three places in the book. If the text is scrambled here, it will be scrambled for students too."),
+          h("div", { class: "admin-sample", lang: book.lang }, [0, .4, .8].map((at) => h("div", {}, book.blocks.slice(Math.floor(book.blocks.length * at)).slice(0, 4).map((b) => h("p", { class: b.h ? "head" : "" }, b.s.length > 320 ? b.s.slice(0, 320) + "…" : b.s)))))]));
+      if (!pages) return;
       try { const got = await previews(book.pdf.slice(0), [1, Math.ceil(book.pageCount * .4), Math.ceil(book.pageCount * .8)]); if (mine === turn) shots.replaceChildren(...got); } catch (e) { if (mine === turn) shots.replaceChildren(h("p", { class: "error" }, "The pages of this PDF can't be drawn.")); }
     };
     lang.addEventListener("change", showLook); which.addEventListener("change", showLook);

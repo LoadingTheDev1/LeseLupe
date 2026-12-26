@@ -7,8 +7,8 @@ function looksLikeHeading(s) {
 }
 const HEADING_WORD = /^(kapitel|chapter|teil|part|buch|book|abschnitt|section|capítulo|capitulo|chapitre|capitolo|hoofdstuk|bölüm|rozdział|kapitlet|prolog|prologue|epilog|epilogue|vorwort|nachwort|einleitung|preface|introduction)\b/i;
 
-/** Books that are read as real pages: Turkish PDFs (nothing to translate at this school) and scans (nothing to tap). */
-export const asPages = (book, lang) => !!book.pdf && (lang === "tr" || !book.blocks.length);
+/** PDFs that only have real pages: Turkish ones (nothing to translate at this school) and scans (nothing to tap). The others can also be read as text. */
+export const onlyPages = (book, lang) => !!book.pdf && (lang === "tr" || !book.blocks.length);
 /** With {pages: true} a PDF also comes back as `pdf` and `pageCount`, and a scan has no blocks instead of failing. */
 export async function importFile(file, onProgress = () => {}, { pages = false } = {}) {
   const name = file.name || "Untitled";
