@@ -1,5 +1,5 @@
 import * as db from "./db.js";
-import { importFile, buildSections, finalizeBook, onlyPages } from "./importers.js";
+import { importFile, buildSections, finalizeBook } from "./importers.js";
 import { showPages, openPdf } from "./pages.js";
 import { joinPages } from "./pagetext.js";
 import { WORD_RE, wordAt, sentenceAt, countWords } from "./text.js";
@@ -124,6 +124,7 @@ let settings = {
   email: "",
   tapMode: "word",
   lastList: "My words",
+  pageZoom: 1, // real pages: 1 = as wide as the screen, "page" = the whole page fits
   autoSentence: false, // sentence translation in the word popup is a button unless turned on
 };
 async function loadSettings() {
@@ -250,8 +251,8 @@ async function saveNewBook(book, extra = {}) {
 }
 /** The same place in a new version of a book. */
 const samePlace = (old, count) => ({ ...old.progress, block: Math.max(0, Math.min(count - 1, Math.round((old.progress.block / Math.max(1, old.blockCount)) * count))) });
-/** PDFs open on their real pages. On a phone those are too small to read, so there the text comes first. */
-const startsAsPages = (book) => onlyPages(book, book.lang) || (!!book.pdf && window.innerWidth > 700);
+/** PDFs open on their real pages. */
+const startsAsPages = (book) => !!book.pdf;
 const placesIn = (book) => (startsAsPages(book) ? book.pageCount : book.blocks.length);
 /** Opens a book from the admin. It's stored on the device the first time, and again when the admin replaced it. */
 async function openOnline(o) {
@@ -505,26 +506,32 @@ function viewButton(book, content) {
   if (book.lang === "tr" || !content.blocks.length || !(content.pdf || extra)) return null;
   return h("button", { class: "btn small view", title: book.pages ? "Read as text" : "Read on the real pages", onclick: () => switchView(book, extra) }, book.pages ? "Text" : "Pages");
 }
-async function switchView(book, extra) {
-  const content = await db.get("content", book.id), percent = book.progress?.percent || 0;
-  if (!book.pages && !content.pdf) {
+/** Turns a book to its real pages at the same place, measured in words. Loads them first if they are missing. */
+async function toPages(book, content, extra) {
+  let count;
+  if (!content.pdf) {
     busy("Loading the pages…");
     try { const res = await fetch(extra.file); if (!res.ok) throw new Error(); content.pdf = await res.arrayBuffer(); await db.put("content", content); }
-    catch (e) { toast("The pages couldn't be loaded. Check your connection and try again.", "error"); return; } finally { busy(null); }
+    catch (e) { delete content.pdf; return "The pages couldn't be loaded. Check your connection and try again."; } finally { busy(null); }
   }
-  // the same place, measured in words
-  let block, count = 0;
-  if (book.pages) {
-    const total = content.blocks.reduce((n, b) => n + countWords(b.s), 0);
-    let seen = 0; block = content.blocks.findIndex((b) => (seen += countWords(b.s)) > (percent / 100) * total);
-    if (block < 0) block = content.blocks.length - 1;
-  } else {
-    try { const doc = await openPdf(content.pdf.slice(0)); count = doc.numPages; doc.destroy(); } catch (e) { delete content.pdf; await db.put("content", content); toast("The pages of this book can't be shown.", "error"); return; }
-    block = Math.min(count - 1, Math.round((percent / 100) * count));
-  }
-  const pages = book.pages ? 0 : count;
+  try { const doc = await openPdf(content.pdf.slice(0)); count = doc.numPages; doc.destroy(); }
+  catch (e) { delete content.pdf; await db.put("content", content); return "The pages of this book can't be shown."; }
+  const block = Math.min(count - 1, Math.round(((book.progress?.percent || 0) / 100) * count));
+  await db.put("books", Object.assign(book, { view: "pages", pages: count, pageTotal: count, blockCount: count, progress: { ...book.progress, block } }));
+  return "";
+}
+async function switchView(book, extra) {
   await flushProgress();
-  await db.put("books", Object.assign(book, { pages, pageTotal: pages || book.pages, blockCount: pages || content.blocks.length, progress: { ...book.progress, block } }));
+  const content = await db.get("content", book.id);
+  if (!book.pages) {
+    const problem = await toPages(book, content, extra);
+    if (problem) { toast(problem, "error"); return; }
+  } else {
+    const total = content.blocks.reduce((n, b) => n + countWords(b.s), 0);
+    let seen = 0, block = content.blocks.findIndex((b) => (seen += countWords(b.s)) > ((book.progress?.percent || 0) / 100) * total);
+    if (block < 0) block = content.blocks.length - 1;
+    await db.put("books", Object.assign(book, { view: "text", pageTotal: book.pages, pages: 0, blockCount: content.blocks.length, progress: { ...book.progress, block } }));
+  }
   if (R) R.dirty = false;
   route();
 }
@@ -542,6 +549,12 @@ async function renderReader(id) {
   if (book.pages && !content.pdf && content.blocks.length) { // the pages are gone, the text is still here
     const count = content.blocks.length;
     Object.assign(book, { progress: samePlace(book, count), blockCount: count, pages: 0 });
+  }
+  // Pages come first, unless the reader chose the text of this book.
+  const extra = book.source === "school" && schoolBook(book.catalogId)?.pages, here = location.hash;
+  if (!book.pages && book.view !== "text" && content.blocks.length && (content.pdf || extra)) {
+    await toPages(book, content, extra);
+    if (location.hash !== here) return;
   }
   if (book.pages && content.pdf) return renderPages(book, content.pdf, book.lang !== "tr" && content.blocks.length > 0, viewButton(book, content));
   const translate = book.lang !== "tr"; // Turkish books are only for reading
@@ -639,12 +652,40 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
   const count = book.pages, here = location.hash;
   let tapCount = 0, at = Math.min(count - 1, book.progress?.block || 0), pages = null, queued = false, over = false;
   R = { book, pendingSecs: 0, lastActivity: Date.now() };
-  const pageSel = h("select", { class: "toc", "aria-label": "Page" }, Array.from({ length: count }, (_, i) => h("option", { value: String(i) }, `Page ${i + 1} of ${count}`)));
-  const pctEl = h("span", { class: "pct" }, "0%"), barFill = h("span"), box = h("div", { class: "pdf-pages", lang: book.lang }), loading = h("p", { class: "loading pdf-loading" }, "Opening the pages");
+  // Zoom: 1 = as wide as the screen. The place in the middle of the screen stays where it is.
+  const STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+  const smaller = h("button", { class: "btn small", "aria-label": "Zoom out", onclick: () => step(-1) }, "−"), bigger = h("button", { class: "btn small", "aria-label": "Zoom in", onclick: () => step(1) }, "+");
+  const fitBtn = h("button", { class: "btn small fit", onclick: () => zoomTo(settings.pageZoom === "page" ? 1 : "page") });
+  const fullWidth = () => Math.min(900, scroller.clientWidth - 20);
+  const zoomNow = () => {
+    if (settings.pageZoom !== "page") return +settings.pageZoom || 1;
+    const r = pages?.slots[at]?.el.getBoundingClientRect(), nav = $(".secnav").getBoundingClientRect().height;
+    return r?.width ? Math.max(0.3, Math.min(1, ((window.innerHeight - topOffset() - nav - 16) * r.width) / r.height / fullWidth())) : 1;
+  };
+  const applyZoom = () => {
+    const z = zoomNow();
+    box.style.width = Math.round(fullWidth() * z) + "px";
+    fitBtn.textContent = Math.round(z * 100) + "%";
+    fitBtn.setAttribute("aria-label", settings.pageZoom === "page" ? "Fit the width of the screen" : "Show the whole page");
+    fitBtn.title = fitBtn.getAttribute("aria-label");
+    smaller.disabled = z <= STEPS[0]; bigger.disabled = z >= STEPS.at(-1);
+  };
+  const zoomTo = (z) => {
+    if (!pages) return;
+    const s = pages.slots[at], mid = topOffset() + (window.innerHeight - topOffset()) * 0.4, before = s.el.getBoundingClientRect();
+    const fy = (mid - before.top) / before.height, fx = (scroller.scrollLeft + scroller.clientWidth / 2) / scroller.scrollWidth;
+    settings.pageZoom = z; saveSettings(); closeSheet(); applyZoom();
+    scroller.scrollLeft = fx * scroller.scrollWidth - scroller.clientWidth / 2;
+    if (z === "page") jump(at); else { const r = s.el.getBoundingClientRect(); window.scrollTo(0, window.scrollY + r.top + fy * r.height - mid); }
+    mark();
+  };
+  const step = (d) => { const z = zoomNow(), next = d > 0 ? STEPS.find((x) => x > z + 0.01) : STEPS.findLast((x) => x < z - 0.01); if (next) zoomTo(next); };
+  const pageSel = h("select", { class: "toc", "aria-label": "Page" }, Array.from({ length: count }, (_, i) => h("option", { value: String(i) }, `${i + 1} of ${count}`)));
+  const pctEl = h("span", { class: "pct" }, "0%"), barFill = h("span"), box = h("div", { class: "pdf-pages", lang: book.lang }), scroller = h("div", { class: "pdf-scroll" }, box), loading = h("p", { class: "loading pdf-loading" }, "Opening the pages");
   const prevBtn = h("button", { class: "btn small", onclick: () => jump(at - 1) }, icon("prev"), "Previous"), nextBtn = h("button", { class: "btn small", onclick: () => jump(at + 1) }, "Next", icon("next"));
   view.append(h("div", { class: "reader" },
     h("header", { class: "rbar" }, h("a", { class: "icon-btn", href: "#/library", "aria-label": "Back to library", html: I.back }), h("div", { class: "rtitle" }, h("strong", {}, book.title), pageSel), tap ? tapButtons() : null, switcher, tap && schoolBook(book.catalogId)?.words ? h("a", { class: "icon-btn", href: "#/class/" + book.catalogId, "aria-label": "Class words for this book", html: I.toc }) : null, pctEl),
-    loading, box, h("nav", { class: "secnav", "aria-label": "Pages" }, prevBtn, h("div", { class: "bar thin" }, barFill), nextBtn)));
+    loading, scroller, h("nav", { class: "secnav pages-nav", "aria-label": "Pages" }, prevBtn, h("div", { class: "bar thin" }, barFill), h("div", { class: "zoom", role: "group", "aria-label": "Zoom" }, smaller, fitBtn, bigger), nextBtn)));
   const jump = (i) => { const s = pages?.slots[i]; if (s) window.scrollTo(0, s.el.getBoundingClientRect().top + window.scrollY - topOffset() - 8); };
   const mark = () => {
     queued = false;
@@ -689,7 +730,7 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
   }
   // Turning the iPad changes the height of every page, so go back to the same one.
   let width = window.innerWidth;
-  const onResize = () => { if (window.innerWidth === width) return; width = window.innerWidth; const keep = at; requestAnimationFrame(() => jump(keep)); };
+  const onResize = () => { if (window.innerWidth === width) return; width = window.innerWidth; const keep = at; requestAnimationFrame(() => { if (over) return; applyZoom(); jump(keep); }); };
   pageSel.addEventListener("change", () => jump(+pageSel.value));
   const stopClock = readingClock();
   window.addEventListener("scroll", onScroll, { passive: true });
@@ -708,7 +749,7 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
   try {
     const shown = await showPages(box, pdf, tap ? { onDrawn: (i) => underline(i).catch(console.error) } : {});
     if (over) return shown.close();
-    pages = shown; if (tap) box.classList.add("tap"); loading.remove(); jump(at); mark();
+    pages = shown; applyZoom(); if (tap) box.classList.add("tap"); loading.remove(); jump(at); mark();
   } catch (e) {
     if (over || location.hash !== here) return;
     console.error(e); loading.className = "error pdf-loading"; loading.textContent = "The pages of this PDF can't be shown.";
@@ -758,7 +799,7 @@ function scheduleProgress() {
   requestAnimationFrame(() => { progressQueued = false; updateProgress(false); });
 }
 function updateProgress(force) {
-  if (!R) return;
+  if (!R?.els) return;
   const { article } = R.els;
   const top = topOffset() + 4;
   let idx = R.sections[R.sec].start;

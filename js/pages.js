@@ -9,7 +9,7 @@ export async function openPdf(bytes) {
 function draw(page, width) {
   const base = page.getViewport({ scale: 1 });
   const sharp = Math.min(3, (globalThis.devicePixelRatio || 1) * 1.4); // a little sharper than the screen, for pinching
-  const pixels = Math.min(width * sharp, 2200, Math.sqrt(9e6 * base.width / base.height));
+  const pixels = Math.min(width * sharp, 4000, Math.sqrt(12e6 * base.width / base.height)) /* Safari allows about 16 million pixels */;
   const viewport = page.getViewport({ scale: pixels / base.width });
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(viewport.width); canvas.height = Math.round(viewport.height);
@@ -40,8 +40,9 @@ export async function showPages(box, bytes, { onError = () => {}, onDrawn = () =
     box.append(el);
   }
   async function paint(s) {
+    if (s.busy) s.again = true; // the size changed while drawing
     if (s.busy || closed) return;
-    s.busy = true;
+    s.busy = true; s.again = false;
     try {
       const page = await doc.getPage(s.n);
       if (!s.want || closed) return;
@@ -58,7 +59,7 @@ export async function showPages(box, bytes, { onError = () => {}, onDrawn = () =
       if (e?.name !== "RenderingCancelledException" && !closed) { console.error(e); s.el.textContent = "This page can't be shown."; onError(e); }
     } finally {
       s.task = null; s.busy = false;
-      if (s.want && !s.canvas && !s.el.textContent && !closed) paint(s); // it left the screen and came back while drawing
+      if (s.want && (s.again || !s.canvas && !s.el.textContent) && !closed) paint(s); // it left the screen and came back while drawing
     }
   }
   const seen = new IntersectionObserver((entries) => {
