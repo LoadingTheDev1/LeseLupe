@@ -2,7 +2,7 @@
 // A text without a Turkish version is shown in English (tools/test-i18n.mjs finds those).
 const TR = {
   // START PAGE
-  "Read your school books and tap any word to see what it means.": "Okul kitaplarını oku, bilmediğin kelimeye dokun, anlamı çıksın.",
+  "Read your school books and tap any word to see what it means.": "Okul kitaplarını falan oku ✌️",
   "Import a book": "Kitap ekle",
   "Continue reading": "Kaldığın yerden devam et",
   "Flashcards": "Kelime kartları",
