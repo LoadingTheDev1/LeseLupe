@@ -22,6 +22,7 @@ export async function importFile(file, onProgress = () => {}) {
   } else {
     throw new Error("This file type isn't supported. Use an EPUB, PDF or TXT file.");
   }
+  if (/\.(html?|docx?|indd|pdf|qxd|rtf|odt)$|^(microsoft word|untitled|unbenannt|adsız)\b/i.test(book.title)) book.title = ""; // the PDF only knows a file name
   if (!book.title) book.title = name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ");
   return finalizeBook(book);
 }
@@ -200,6 +201,50 @@ function textOf(el) {
 }
 
 // ---------- PDF ----------
+const SCAN = "This PDF is a scan: its pages are pictures, so there is no text to read or translate. Try a PDF with selectable text, or an EPUB.";
+const BULLET = /^[•●▪■◦‣∙]\s*\S/;
+// Joined letters, bullets from symbol fonts, and accents that some PDFs store as separate characters (¨u, ˘g, s¸).
+const LIGATURES = { "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st" };
+export const cleanGlyphs = (s) => s.replace(/[ﬀ-ﬆ]/g, (c) => LIGATURES[c]).replace(/[\uF0B7\uF0A7\uF0D8\uF0FC\uF076]/g, "•")
+  .replace(/¨\s?([aouAOU])/g, "$1\u0308").replace(/˘\s?([gG])/g, "$1\u0306").replace(/([csCS])¸/g, "$1\u0327").replace(/¸([csCS])/g, "$1\u0327").replace(/˙I/g, "İ").normalize("NFC");
+/** Table cells that the PDF stores a little later than the rest of their row go back into that row. */
+export function joinRows(lines) {
+  const out = [];
+  for (const l of lines) {
+    let row = null;
+    for (let i = out.length - 1; i >= Math.max(0, out.length - 6); i--) if (out[i].page === l.page && Math.abs(out[i].y - l.y) < l.h * 0.3 && out[i].r <= l.x + 1) { row = out[i]; break; }
+    if (row) { row.cells ||= l.x - row.r > l.h * 2; row.s += " " + l.s; row.r = Math.max(row.r, l.r); } else out.push({ ...l });
+  }
+  return out;
+}
+/** Sets `stop` on lines that end on purpose: the next word would still have fitted (lists, poems, tables, addresses). */
+export function markBreaks(lines) {
+  const pages = new Map();
+  for (const l of lines) { if (!pages.has(l.page)) pages.set(l.page, []); pages.get(l.page).push(l); }
+  const edgeOf = (group) => { const rs = group.map((l) => l.r).sort((a, b) => a - b); return rs[Math.floor((rs.length - 1) * 0.92)]; };
+  const wide = edgeOf(lines) || 0;
+  for (const group of pages.values()) for (const l of group) {
+    const peers = group.filter((o) => Math.abs(o.x - l.x) < 40); // the same column
+    l.edge = peers.length >= 6 ? edgeOf(peers) : Math.max(edgeOf(group), group.length < 6 ? wide : 0);
+  }
+  const free = (l, next) => {
+    if (!next || /[\p{L}]-$/u.test(l.s.trim())) return false;
+    const s = next.s.trim(), char = (next.r - next.x) / Math.max(1, s.length) || 5;
+    return l.edge - l.r > char * (s.split(/\s/)[0].length + 1) * 1.15 + char * 2;
+  };
+  lines.forEach((l, i) => { l.free = free(l, lines[i + 1]); });
+  const ends = (s) => /[.!?…:»«“”"’)]$/.test(s.trim());
+  for (const group of pages.values()) {
+    const widest = Math.max(...group.map((l) => l.r - l.x)), open = group.filter((l) => !ends(l.s)); // lines of a poem are uneven and often end without punctuation
+    const verse = group.length >= 6 && (open.filter((l) => l.free).length > group.length * 0.5 || open.filter((l) => l.r - l.x < widest * 0.75).length > group.length * 0.4);
+    group.forEach((l) => { l.verse = verse; });
+  }
+  lines.forEach((l, i) => {
+    const next = lines[i + 1], width = l.edge - l.x;
+    l.stop = !!(l.cells && next?.cells && next.page === l.page) || !!(l.verse && next && !/-$/.test(l.s.trim())) || l.free && (ends(l.s) || !/^\p{Ll}/u.test(next.s.trim()) || l.r - l.x < width * 0.45);
+  });
+}
+
 export async function parsePdf(buf, onProgress = () => {}) {
   const pdfjs = await import("../vendor/pdf.min.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdf.worker.min.mjs", import.meta.url).href;
@@ -213,7 +258,7 @@ export async function parsePdf(buf, onProgress = () => {}) {
     author = meta?.info?.Author || "";
   } catch (e) { /* metadata is optional */ }
 
-  const lines = []; // {s, y, h, page, x}
+  let lines = []; // {s, y, h, page, x, r}: r is where the line ends
   let totalChars = 0;
   for (let p = 1; p <= doc.numPages; p++) {
     onProgress(`Reading page ${p} of ${doc.numPages}`);
@@ -225,7 +270,11 @@ export async function parsePdf(buf, onProgress = () => {}) {
       const y = it.transform[5], x = it.transform[4], h = Math.abs(it.transform[3]) || it.height || 10;
       if (!cur || Math.abs(cur.y - y) > h * 0.5) {
         if (cur && cur.s.trim()) lines.push(cur);
-        cur = { s: "", y, x, h, page: p };
+        cur = { s: "", y, x, h, page: p, r: x };
+      }
+      if (it.str.trim()) {
+        if (cur.s.trim() && x - cur.r > h * 2) cur.cells = true; // a wide gap: a row of a table
+        cur.r = Math.max(cur.r, x + (it.width || 0));
       }
       cur.s += it.str.replace(/\u00ad\s*$/, it.hasEOL ? "-" : "");
       if (it.hasEOL) {
@@ -238,8 +287,23 @@ export async function parsePdf(buf, onProgress = () => {}) {
     page.cleanup();
   }
   if (totalChars < 25 * doc.numPages) {
-    throw new Error("This PDF is a scan: its pages are pictures, so there is no text to read or translate. Try a PDF with selectable text, or an EPUB.");
+    throw new Error(SCAN);
   }
+  // Very little text: photos or handwriting with a few typed words are scans too.
+  if (totalChars < 120 * doc.numPages) {
+    let pictures = 0;
+    const some = Math.min(doc.numPages, 4);
+    for (let p = 1; p <= some; p++) {
+      const ops = await (await doc.getPage(p)).getOperatorList(), O = pdfjs.OPS;
+      // Handwriting is stored as pictures or as very many drawn lines.
+      if (ops.fnArray.some((f) => f === O.paintImageXObject || f === O.paintInlineImageXObject || f === O.paintImageMaskXObject) || ops.fnArray.filter((f) => f === O.constructPath).length > 150) pictures++;
+    }
+    if (pictures >= some / 2) throw new Error(SCAN);
+  }
+  for (const l of lines) l.s = cleanGlyphs(l.s);
+  const all = lines.map((l) => l.s).join(""), odd = (all.match(/[\uE000-\uF8FF\uFFFD\u0000-\u0008]/g) || []).length;
+  if (odd > all.length * 0.1) throw new Error("The letters in this PDF are stored in a way that can't be read as text. Try another PDF or an EPUB of the book.");
+  lines = joinRows(lines);
 
   // Page numbers and running headers sit at the top or bottom edge of a page, at the same height on many pages.
   const byPage = new Map();
@@ -275,11 +339,22 @@ export async function parsePdf(buf, onProgress = () => {}) {
   const typicalLen = lens.length ? lens[Math.floor(lens.length * 0.7)] : 60;
   const xs = clean.map((l) => l.x).sort((a, b) => a - b);
   const leftX = xs.length ? xs[Math.floor(xs.length * 0.2)] : 0;
-  const sizes = clean.map((l) => l.h).sort((a, b) => a - b);
-  const bodySize = sizes.length ? sizes[Math.floor(sizes.length / 2)] : 10;
+  // The size most letters have, not most lines, so that short lines in tables don't count too much.
+  const bySize = new Map();
+  for (const l of clean) { const k = Math.round(l.h * 2) / 2; bySize.set(k, (bySize.get(k) || 0) + l.s.length); }
+  const bodySize = [...bySize].sort((a, b) => b[1] - a[1])[0]?.[0] || 10;
+  markBreaks(clean);
+  // Several big lines in a row that make a long text are a paragraph, not a heading.
+  const longBig = new Set();
+  for (let i = 0; i < clean.length;) {
+    let j = i, n = 0;
+    while (j < clean.length && clean[j].h >= bodySize * 1.12 && clean[j].page === clean[i].page && Math.abs(clean[j].h - clean[i].h) < 0.6 && (j === i || (!clean[j - 1].stop && clean[j - 1].y - clean[j].y < clean[j].h * 2))) { n += clean[j].s.length; j++; }
+    if (n > 130) for (let k = i; k < j; k++) longBig.add(clean[k]);
+    i = Math.max(j, i + 1);
+  }
   const isHead = (l) => {
     const s = l.s.trim();
-    if (s.length > 90 || /[,;]$/.test(s)) return false;
+    if (s.length > 90 || /[,;]$/.test(s) || longBig.has(l) || BULLET.test(s)) return false;
     if (l.h >= bodySize * 1.12 && /\p{L}/u.test(s) && !/[.:]$/.test(s.replace(/\b[\dIVXLC]+\.$/, ""))) return true;
     return looksLikeHeading(s) && s.length < typicalLen * 0.8;
   };
@@ -315,7 +390,8 @@ export async function parsePdf(buf, onProgress = () => {}) {
       const prevS = prev.s.trim();
       const prevShort = prevS.length < typicalLen * 0.7 && /[.!?:»«“”"’)]$/.test(prevS);
       const indented = l.x > leftX + 8;
-      if (samePage && gap > lineGap * 1.45) newPara = true;
+      if (BULLET.test(s) || prev.stop) newPara = true;
+      else if (samePage && gap > lineGap * (/[.!?…:»«“”"’)]$/.test(prevS) ? 1.15 : 1.45)) newPara = true;
       else if (prevShort) newPara = true;
       else if (indented && /[.!?:»«“”"’)]$/.test(prevS)) newPara = true;
     }

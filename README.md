@@ -16,7 +16,6 @@ Unofficial student project. No ads, no payments, no tracking, no accounts.
 - **Tap a word**: base form, meanings in Turkish (the default) or English, separable verbs (*geht … ab → abgehen*), compound words and Turkish endings. Uncertain results are marked as a best guess.
 - **Typos**: if a word is unknown, the dictionary suggests what may be meant. The text of a book is never changed.
 - **Translate a sentence**: on the device, after one download of 15 to 40 MB.
-- **Ask AI** (needs internet): corrects a sentence, translates it and explains one mistake. It appears once the server below is connected.
 - **Words**: saved with their sentence and book. Search, sort into lists, export as CSV.
 - **Flashcards**: words come back after longer and longer breaks.
 - **Word games**: Quiz, Match (against the clock) and Type, with your own words, one book's words or a class word list.
@@ -40,7 +39,6 @@ Books you import, words, progress and settings stay in the browser on your devic
 Data leaves the device only in these cases:
 
 - The library asks our book server which books are online for everyone, and downloads one when you open it. The server keeps no logs of this.
-- You tap *Ask AI*. That one sentence goes through our small server to Cloudflare Workers AI, with a random number that limits how often one device can ask. The server keeps no logs or copies of it.
 - You search or download from *Free books* (Project Gutenberg and Gutendex).
 - You press *Translate online once* or turn on *Online translation* in Settings. The text goes to [MyMemory](https://mymemory.translated.net). If you enter an email there for a higher limit, it's sent to MyMemory too.
 - You tap a word in a book that isn't German, English or Turkish. The word is looked up on Wiktionary.
@@ -58,16 +56,6 @@ Data leaves the device only in these cases:
 **For every update**, raise `VERSION` at the top of `sw.js` (for example `leselupe-v5`). If you add a file the app needs offline, add it to `SHELL` in the same file.
 
 **Run it on your computer:** `node tools/serve.mjs 8000`, then open http://localhost:8000. Opening `index.html` directly doesn't work.
-
-## The Ask AI server
-
-`server/` holds a small Cloudflare Worker. It has no secret key: Cloudflare connects the AI itself. On the free plan it stops for the day when the free amount is used up, and nothing is charged. The app allows 20 answers per device and day (`AI_DAILY` in `js/ai.js`).
-
-1. In the `server` folder, run `npx wrangler@4.60.0 login` and allow access in the browser.
-2. Run `npx wrangler@4.60.0 deploy`. It prints an address ending in `.workers.dev`.
-3. Put that address into `AI_URL` in `js/ai.js`. To switch the AI off again, make it empty.
-
-If the site moves to another address, change `ORIGINS` in `server/worker.js`.
 
 ## Change books and word lists
 

@@ -10,7 +10,6 @@ import { BOOKS_URL, knownBooks, refreshBooks, fetchBook } from "./online.js";
 import { renderAdmin } from "./admin.js";
 import { GAMES, play } from "./games.js";
 import { fromSaved, fromClass, usable } from "./gamelogic.js";
-import { aiReady, askAI, aiLeft, AI_MAX, AI_DAILY } from "./ai.js";
 import { fixWord, correct, shift, detectLanguage } from "./fix.js";
 import { storedShare, downloadAll, downloading, autoDownload } from "./dictionary.js";
 import { recognize } from "./recognize.js";
@@ -114,7 +113,6 @@ async function requestPersist() {
 let settings = {
   target: "tr", // Turkish by default; English can be picked in Settings or in the reader
   targetChosen: false, // true once the reader picks a language
-  aiOk: false, // the student has read what Ask AI sends
   online: undefined, // MyMemory; decided in loadSettings, off by default
   shelf: "",
   theme: "system",
@@ -893,7 +891,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null) {
   };
   drawHint(fix);
   body.append(hint, mainEl, extraEl, await saveControls(() => entry),
-    h("div", { class: "ctx" }, h("p", { class: "ctx-src", lang: src }, shown.replace(/^[–—-]\s*/, "")), meant ? h("p", { class: "fine", lang: src }, "Corrected: " + sentence) : null, src === tgt ? null : ctxTr, aiBox(original.replace(/^[–—-]\s*/, ""), src, tgt, token, () => placeSheet(rect), (a) => { if (a.translation) entry.sentenceTr = a.translation; })), note);
+    h("div", { class: "ctx" }, h("p", { class: "ctx-src", lang: src }, shown.replace(/^[–—-]\s*/, "")), meant ? h("p", { class: "fine", lang: src }, "Corrected: " + sentence) : null, src === tgt ? null : ctxTr), note);
   if (token !== lookupToken) return;
   placeSheet(rect);
 
@@ -1010,35 +1008,6 @@ async function openPhrase(text, range) {
   if (text.length > 1200) text = text.slice(0, 1200);
   return openText(text, range, "Selection");
 }
-// The Ask AI button and its answer. Returns null where the AI isn't available.
-function aiBox(text, src, tgt, token, onLayout, onDone = () => {}) {
-  if (!aiReady(src, tgt) || text.length > AI_MAX) return null;
-  const box = h("div", { class: "ai" });
-  const ask = async () => {
-    if (!settings.aiOk) {
-      const ok = await dialog("Ask the AI?", h("div", {}, h("p", {}, "This sends the sentence over the internet to an AI at Cloudflare, which corrects and translates it. Nothing else from your device is sent with it, apart from a random number that limits how often one device can ask."), h("p", {}, "Don't use it for sentences with full names, addresses or other private things."), h("p", { class: "fine" }, "The AI can be wrong. You only see this message once.")), [{ label: "Cancel" }, { label: "Ask AI", value: "yes", class: "primary" }]);
-      if (ok !== "yes") return;
-      settings.aiOk = true; saveSettings();
-    }
-    if (token !== lookupToken) return;
-    box.replaceChildren(h("p", { class: "loading" }, "Asking the AI")); onLayout();
-    try {
-      const a = await askAI(text, src, tgt);
-      if (token !== lookupToken) return;
-      box.replaceChildren(h("p", { class: "ai-label" }, `AI answer, can be wrong. ${await aiLeft()} of ${AI_DAILY} left today.`),
-        a.corrected !== text ? h("p", { lang: src }, h("b", {}, "Corrected: "), a.corrected) : h("p", {}, "The AI found no mistakes."),
-        a.translation ? h("p", { class: "ai-tr", lang: tgt }, a.translation) : "", a.note ? h("p", { class: "fine", lang: tgt }, a.note) : "");
-      onDone(a);
-    } catch (e) {
-      if (token !== lookupToken) return;
-      box.replaceChildren(h("p", { class: "err" }, e.message), button("Try again"));
-    }
-    onLayout();
-  };
-  const button = (label) => h("button", { class: "btn small", onclick: ask }, label);
-  box.append(button("Ask AI"));
-  return box;
-}
 async function openText(text, range, label) {
   if (!R) return;
   if (range) highlightRange(range);
@@ -1049,7 +1018,7 @@ async function openText(text, range, label) {
   const body = sheetFrame(h("div", { class: "sheet-title" }, h("span", { class: "label" }, label)), () => speak(text, src));
   const out = h("div", { class: "main-tr" });
   const note = h("p", { class: "source-note" });
-  body.append(h("p", { class: "ctx-src big", lang: src }, text), src === tgt ? h("p", { class: "fine" }, `This book is already in ${LANG_NAMES[tgt]}. You can change the translation language in Settings.`) : out, aiBox(text, src, tgt, token, () => placeSheet(rect), (a) => { if (a.translation) { entry.tr = entry.sentenceTr = a.translation; entry.uncertain = true; } }), await saveControls(() => entry), note);
+  body.append(h("p", { class: "ctx-src big", lang: src }, text), src === tgt ? h("p", { class: "fine" }, `This book is already in ${LANG_NAMES[tgt]}. You can change the translation language in Settings.`) : out, await saveControls(() => entry), note);
   if (token !== lookupToken) return;
   placeSheet(rect);
   if (src === tgt) return;
@@ -1662,7 +1631,7 @@ async function renderSettings() {
   };
   const pairs = settings.target === "tr" ? [["de", "tr", "German to Turkish", 40], ["en", "tr", "English to Turkish", 15]] : [["de", "en", "German to English", 25], ["tr", "en", "Turkish to English", 15]];
   const offline = h("fieldset", { class: "card pad" }, h("legend", {}, "Offline"),
-    h("p", { class: "fine" }, "Once downloaded, these work on your device without internet, and nothing you look up with them is sent anywhere. Ask AI is different: it needs internet and sends the sentence you ask about."),
+    h("p", { class: "fine" }, "Once downloaded, these work on your device without internet, and nothing you look up with them is sent anywhere."),
     dl("Dictionary", "Word meanings for German, Turkish and English. About 11 MB. It downloads by itself the first time you open Leselupe.", async () => (await storedShare()) >= 1, (say) => downloadAll((n, t) => say(`${Math.round((n / t) * 100)}%`)), downloading()),
     pairs.map(([a, b, name, mb]) => dl(`${name} sentences`, `About ${mb} MB to download.`, async () => (await engine.missingMB(a, b)) === 0, async (say) => { say("Downloading…"); await engine.prepare(a, b); })));
 
