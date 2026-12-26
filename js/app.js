@@ -2,7 +2,7 @@ import * as db from "./db.js";
 import { importFile, buildSections, finalizeBook } from "./importers.js";
 import { showPages, openPdf } from "./pages.js";
 import { joinPages } from "./pagetext.js";
-import { WORD_RE, wordAt, sentenceAt, countWords } from "./text.js";
+import { WORD_RE, wordAt, sentenceInBlocks, countWords } from "./text.js";
 import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload } from "./translate.js";
 import * as engine from "./engine.js";
 import { lookup, toTurkish, englishStems } from "./lemma.js";
@@ -720,7 +720,7 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
       if (!found || (!whole && !found.word)) { closeSheet(); return; }
       const [before, after] = await Promise.all([found.first ? pages.words(i - 1) : null, found.last ? pages.words(i + 1) : null]);
       if (over || tapped !== tapCount) return;
-      const { sentence, at: start } = joinPages(found, before?.body, after?.body);
+      const { sentence, at: start } = joinPages(found, before, after);
       let marks = [];
       // behaves like a text range for the popup
       const range = { paint() { marks = put(el, whole ? found.sentenceBoxes : found.wordBoxes, "active"); }, getBoundingClientRect: () => { const a = marks.map((m) => m.getBoundingClientRect()), left = Math.min(...a.map((x) => x.left)), top = Math.min(...a.map((x) => x.top)), right = Math.max(...a.map((x) => x.right)), bottom = Math.max(...a.map((x) => x.bottom)); return { left, top, right, bottom, width: right - left, height: bottom - top }; } };
@@ -926,14 +926,14 @@ function onTextClick(e) {
   const node = el.firstChild;
   if (!node || node.nodeType !== 3 || node !== hit.node) { closeSheet(); return; }
   const text = node.data;
-  const sentence = sentenceAt(text, hit.offset);
+  const sentence = sentenceInBlocks(R.blocks, +el.dataset.i, hit.offset);
   if (settings.tapMode === "sentence") {
     const r = document.createRange();
     r.setStart(node, sentence.start);
     r.setEnd(node, Math.min(sentence.end, text.length));
     if (!rangeContains(r, e.clientX, e.clientY)) { closeSheet(); return; }
     highlightRange(r);
-    openSentence(sentence.text, r);
+    openSentence(sentence.full, r);
     return;
   }
   const w = wordAt(text, hit.offset);
@@ -944,7 +944,7 @@ function onTextClick(e) {
   if (!rangeContains(r, e.clientX, e.clientY)) { closeSheet(); return; }
   const anchorRect = r.getBoundingClientRect();
   highlightRange(r);
-  openWord(w.word, sentence.text, anchorRect, w.start - sentence.start);
+  openWord(w.word, sentence.full, anchorRect, w.start - sentence.start + sentence.front);
 }
 
 // ---------------------------------------------------------------- lookup sheet

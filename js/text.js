@@ -27,6 +27,7 @@ const ABBREV = new Set([
   "dr", "prof", "nr", "kap", "ca", "bzw", "usw", "vgl", "z", "b", "d", "h", "u", "a", "s", "st", "hr", "fr",
   "mr", "mrs", "ms", "jr", "sr", "vs", "etc", "e", "g", "i", "no", "p", "pp", "ch", "abs", "art", "bd", "evtl",
   "ggf", "inkl", "jh", "mio", "mrd", "o", "sog", "tel", "v", "chr", "m", "mme", "mlle", "sra", "sr", "dott", "sig",
+  "abb", "bsp", "geb", "gest", "hrsg", "jhd", "std", "tsd", "str", "zzgl", "max", "allg", "bes", "eigtl", "urspr", "verh", "okt", "nov", "dez", "jan", "feb", "aug", "sept",
 ]);
 
 // Split a paragraph into sentence spans [{start, end}].
@@ -38,6 +39,7 @@ export function sentenceSpans(text) {
     const end = m.index + m[0].length;
     const before = text.slice(start, m.index);
     const lastTok = (before.match(/([\p{L}\d]+)$/u) || [, ""])[1];
+    if (/[[(]$/.test(before) && /^[.…!?]+[\])]/.test(m[0])) { if (start < m.index - 1) continue; } // "[...]" in the middle of a sentence
     const isDot = m[0][0] === "." && m[0].length === 1;
     if (isDot) {
       if (ABBREV.has(lastTok.toLowerCase())) continue;
@@ -94,4 +96,32 @@ export function guessLanguage(sample) {
 
 export function normalizeSpace(s) {
   return s.replace(/­/g, "").replace(/[ \t ]+/g, " ").replace(/\s*\n\s*/g, " ").trim();
+}
+
+/** Does a sentence at the end of text `a` go on in text `b`? "yes", "no", or "maybe" (nothing in the words says so). */
+export function goesOn(a, b) {
+  a = a.trim(); b = b.trim();
+  if (!a || !b || /[.!?…:][\s"“”»«'’)\]]*$/.test(a) || /^[•▪–—*-]\s|^\d+[.)]\s/.test(b)) return "no";
+  if (/[,;]$/.test(a) || /\p{L}[-\u00ad]$/u.test(a) && /^\p{Ll}/u.test(b)) return "yes";
+  return "maybe";
+}
+/** Puts two pieces of one sentence together, also when a word was split. */
+export const glue = (a, b) => (/\p{L}[-\u00ad]$/u.test(a) && /^(?!(?:und|oder|bis|sowie|and|or)\s)\p{Ll}/u.test(b) ? a.slice(0, -1) : a + " ") + b;
+
+/** The sentence at a place in paragraph i, together with its parts in the paragraphs before and after: {start, end, text, full, at}. */
+export function sentenceInBlocks(blocks, i, offset) {
+  const text = blocks[i].s, s = sentenceAt(text, offset);
+  let full = s.text, front = 0;
+  const flows = (a, b) => { if (!a || !b || a.h || b.h) return false; const go = goesOn(a.s, b.s); return go === "yes" || go === "maybe" && /^\p{Ll}/u.test(b.s.trim()) && a.s.trim().split(/\s+/).length > 3; };
+  if (!text.slice(0, s.start).trim()) for (let k = i; k > 0 && full.length < 700 && flows(blocks[k - 1], blocks[k]); k--) {
+    const prev = sentenceAt(blocks[k - 1].s, blocks[k - 1].s.length), joined = glue(prev.text, full);
+    front += joined.length - full.length; full = joined;
+    if (blocks[k - 1].s.slice(0, prev.start).trim()) break;
+  }
+  if (!text.slice(s.end).trim()) for (let k = i; k < blocks.length - 1 && full.length < 700 && flows(blocks[k], blocks[k + 1]); k++) {
+    const next = sentenceAt(blocks[k + 1].s, 0);
+    full = glue(full, next.text);
+    if (blocks[k + 1].s.slice(next.end).trim()) break;
+  }
+  return { ...s, full, front };
 }
