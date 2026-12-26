@@ -39,7 +39,7 @@ Books you import, words, progress and settings stay in the browser on your devic
 Data leaves the device only in these cases:
 
 - The library asks our book server which books are online for everyone, and downloads one when you open it. The server keeps no logs of this.
-- You ask for a sentence in Turkish and agreed to it (the app asks the first time). The sentence goes to our server at Cloudflare, is translated there by an AI model and is saved for everyone, without who asked. A random number from your device is used to count the daily limit. It is stored only as a fingerprint that changes every day and is deleted the next day. You can turn this off in Settings.
+- You ask for a sentence in Turkish. This is on by default. The sentence goes to our server at Cloudflare, is translated there by an AI model and is saved for everyone, without who asked. A random number from your device is used to count the daily limit. It is stored only as a fingerprint that changes every day and is deleted the next day. You can turn this off in Settings.
 - You search or download from *Free books* (Project Gutenberg and Gutendex).
 - You press *Translate online once* or turn on *Online translation* in Settings. The text goes to [MyMemory](https://mymemory.translated.net). If you enter an email there for a higher limit, it's sent to MyMemory too.
 - You tap a word in a book that isn't German, English or Turkish. The word is looked up on Wiktionary.

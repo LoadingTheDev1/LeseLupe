@@ -1,5 +1,5 @@
 // Sentence translation, tried in order:
-//  0. Into Turkish: finished translations that come with a school book, then the AI on the Leselupe server (if the reader agreed)
+//  0. Into Turkish: finished translations that come with a school book, then the AI on the Leselupe server (unless turned off in Settings)
 //  1. Chrome's built-in on-device translator, when the browser already has it
 //  2. Mozilla's models running in the page (engine.js), once the reader has downloaded them
 //  3. MyMemory (online, daily limit), only if the reader allowed it in Settings
@@ -131,8 +131,6 @@ async function myMemoryTranslate(text, src, tgt, email) {
 /** Thrown when a one-time download would make on-device translation work. */
 export class NeedsDownload extends Error { constructor(mb) { super("Download needed"); this.mb = mb; } }
 
-/** The reader still has to say whether sentences may be sent to the server. */
-export class NeedsConsent extends Error {}
 export const cloudFits = (src, tgt) => !!BOOKS_URL && tgt === "tr" && (src === "de" || src === "en");
 
 const bookFiles = new Map(); // address -> Promise of {sentence: translation}
@@ -154,7 +152,6 @@ export async function translate(text, src, tgt, settings, { online = settings.on
   const ready = await readyTranslation(text, src, tgt, file);
   if (ready) return ready;
   if (cloudFits(src, tgt) && !local && !download && navigator.onLine && text.length <= 1200) {
-    if (settings.cloud === undefined) throw new NeedsConsent();
     if (settings.cloud) try {
       const v = { text: await translateOnline(text, src), engine: "ai" };
       db.put("cache", { k: `ai1|${src}|${tgt}|${sentenceKey(text)}`, v, t: Date.now() }).catch(() => {});

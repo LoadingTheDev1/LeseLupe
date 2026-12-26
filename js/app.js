@@ -3,7 +3,7 @@ import { importFile, buildSections, finalizeBook } from "./importers.js";
 import { showPages, openPdf } from "./pages.js";
 import { joinPages } from "./pagetext.js";
 import { WORD_RE, wordAt, sentenceInBlocks, countWords } from "./text.js";
-import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, NeedsConsent, readyTranslation, cloudFits } from "./translate.js";
+import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, readyTranslation, cloudFits } from "./translate.js";
 import * as engine from "./engine.js";
 import { lookup, toTurkish, englishStems } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
@@ -116,7 +116,7 @@ async function requestPersist() {
 let settings = {
   target: "tr", // Turkish by default; English can be picked in Settings or in the reader
   targetChosen: false, // true once the reader picks a language
-  cloud: undefined, // may sentences go to the Leselupe server for a better Turkish translation? Asked the first time
+  cloud: true, // sentences go to the Leselupe server for a better Turkish translation; can be turned off in Settings
   online: undefined, // MyMemory; decided in loadSettings, off by default
   shelf: "",
   theme: "system",
@@ -131,6 +131,7 @@ let settings = {
 async function loadSettings() {
   const s = await db.kvGet("settings").catch(() => null);
   if (s) settings = { ...settings, ...s };
+  settings.cloud ??= true; // version 17 saved an empty answer until the reader chose
   // People who chose the online translator or gave an email before keep it.
   if (settings.online === undefined) settings.online = settings.engine === "online" || !!settings.email;
   delete settings.engine;
@@ -158,7 +159,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v17"; // the same as VERSION in sw.js
+const APP = "leselupe-v18"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, "Made by ", h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1209,11 +1210,7 @@ async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts 
     onDone(r);
   } catch (e) {
     if (old()) return;
-    if (e instanceof NeedsConsent) {
-      const answer = (yes) => () => { settings.cloud = yes; saveSettings(); again({})(); };
-      box.replaceChildren(h("p", { class: "fine" }, "For a good Turkish translation, the sentence you tap is sent to Leselupe's server at Cloudflare, translated by AI and saved there for everyone. Your name and your books are not sent. You can change this in Settings."),
-        h("div", { class: "row-actions" }, h("button", { class: "btn small primary", onclick: answer(true) }, "OK, translate"), h("button", { class: "btn small", onclick: answer(false) }, "Only on my device (less exact)")));
-    } else if (e instanceof NeedsDownload) {
+    if (e instanceof NeedsDownload) {
       if (!navigator.connection?.saveData) return again({ download: true, mb: e.mb })();
       box.replaceChildren(h("p", { class: "fine" }, `Sentences are translated on your device after one download of about ${e.mb} MB. Use Wi-Fi if you can.`),
         h("div", { class: "row-actions" }, h("button", { class: "btn small primary", onclick: again({ download: true, mb: e.mb }) }, "Download"), online()),
