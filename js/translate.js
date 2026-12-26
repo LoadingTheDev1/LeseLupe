@@ -1,5 +1,5 @@
 // Sentence translation, tried in order:
-//  0. Into Turkish: finished translations that come with a school book, then the AI on the Leselupe server (unless turned off in Settings)
+//  0. Finished translations that come with a school book, then the AI on the Leselupe server (unless turned off in Settings)
 //  1. Chrome's built-in on-device translator, when the browser already has it
 //  2. Mozilla's models running in the page (engine.js), once the reader has downloaded them
 //  3. MyMemory (online, daily limit), only if the reader allowed it in Settings
@@ -131,13 +131,13 @@ async function myMemoryTranslate(text, src, tgt, email) {
 /** Thrown when a one-time download would make on-device translation work. */
 export class NeedsDownload extends Error { constructor(mb) { super("Download needed"); this.mb = mb; } }
 
-export const cloudFits = (src, tgt) => !!BOOKS_URL && tgt === "tr" && (src === "de" || src === "en");
+export const cloudFits = (src, tgt) => !!BOOKS_URL && ["de-tr", "en-tr", "de-en"].includes(src + "-" + tgt);
 
 const bookFiles = new Map(); // address -> Promise of {sentence: translation}
 /** A finished translation that is already on this device, or null. `file` holds the translations that come with a book. */
 export async function readyTranslation(text, src, tgt, file) {
   text = text.trim();
-  if (file && tgt === "tr") {
+  if (file) {
     if (!bookFiles.has(file)) { const p = fetch(file).then((r) => { if (!r.ok) throw new Error(); return r.json(); }); bookFiles.set(file, p); p.catch(() => bookFiles.delete(file)); }
     const hit = (await bookFiles.get(file).catch(() => null))?.[sentenceKey(text)];
     if (hit) return { text: hit, engine: "book" };
@@ -153,7 +153,7 @@ export async function translate(text, src, tgt, settings, { online = settings.on
   if (ready) return ready;
   if (cloudFits(src, tgt) && !local && !download && navigator.onLine && text.length <= 1200) {
     if (settings.cloud) try {
-      const v = { text: await translateOnline(text, src), engine: "ai" };
+      const v = { text: await translateOnline(text, src, tgt), engine: "ai" };
       db.put("cache", { k: `ai1|${src}|${tgt}|${sentenceKey(text)}`, v, t: Date.now() }).catch(() => {});
       return v;
     } catch (e) { /* no connection or the limit is reached: the translator on the device takes over */ }

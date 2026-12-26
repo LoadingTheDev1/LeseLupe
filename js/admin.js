@@ -39,7 +39,7 @@ export async function renderAdmin(ui) {
     const reset = new Date(); reset.setUTCHours(24, 0, 0, 0);
     const min = Math.max(1, Math.ceil((reset - Date.now()) / 60000)), left = min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
     const n = (x) => x.toLocaleString("en");
-    return h("section", { class: "card pad" }, h("h2", { class: "shelf-title" }, "Turkish translations"),
+    return h("section", { class: "card pad" }, h("h2", { class: "shelf-title" }, "AI translations"),
       h("p", {}, h("strong", {}, `${n(tr.today)} of ${n(tr.perDay)}`), " new sentences used today"),
       h("div", { class: "bar" }, h("span", { style: { width: Math.min(100, (100 * tr.today) / tr.perDay) + "%" } })),
       h("p", {}, `Resets at ${reset.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}, in ${left}`),

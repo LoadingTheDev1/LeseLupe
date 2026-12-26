@@ -116,7 +116,7 @@ async function requestPersist() {
 let settings = {
   target: "tr", // Turkish by default; English can be picked in Settings or in the reader
   targetChosen: false, // true once the reader picks a language
-  cloud: true, // sentences go to the Leselupe server for a better Turkish translation; can be turned off in Settings
+  cloud: true, // sentences go to the Leselupe server for a better translation; can be turned off in Settings
   online: undefined, // MyMemory; decided in loadSettings, off by default
   shelf: "",
   theme: "system",
@@ -159,7 +159,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v21"; // the same as VERSION in sw.js
+const APP = "leselupe-v22"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, "Made by ", h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1108,7 +1108,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     // Shown right away if it costs nothing: finished translations, or the translator on the device where no better one exists.
     if (asked) { ctxTr.asked = true; show(); }
     else if (settings.sentenceToo) (async () => {
-      const free = await readyTranslation(sentence, src, tgt, bookTranslations()) || (!cloudFits(src, tgt) || settings.cloud === false) && await engine.missingMB(src, tgt) === 0;
+      const free = await readyTranslation(sentence, src, tgt, bookTranslations(tgt)) || (!cloudFits(src, tgt) || settings.cloud === false) && await engine.missingMB(src, tgt) === 0;
       if (free && token === lookupToken && !ctxTr.run) show();
     })().catch(() => {});
   }
@@ -1189,7 +1189,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
 }
 
 /** Finished translations that come with the open book. */
-const bookTranslations = () => (R?.book.source === "school" && schoolBook(R.book.catalogId)?.translations) || null;
+const bookTranslations = (tgt) => (R?.book.source === "school" && schoolBook(R.book.catalogId)?.translations?.[tgt]) || null;
 
 /** Puts a translation into `box`, or offers the download that makes it possible. */
 async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts = {}) {
@@ -1210,10 +1210,11 @@ async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts 
     onLayout();
   }
   try {
-    const r = await translate(text, src, tgt, settings, { ...opts, file: bookTranslations() });
+    const r = await translate(text, src, tgt, settings, { ...opts, file: bookTranslations(tgt) });
     if (old()) return;
     box.replaceChildren(h("p", { lang: tgt }, r.text));
-    if (r.uncertain) box.append(h("p", { class: "unsure" }, cloudFits(src, tgt) && settings.cloud ? "Less exact: the better translator can't be reached right now" : "Translated through English, so details can be wrong"));
+    const backup = cloudFits(src, tgt) && settings.cloud && (r.engine === "device" || r.engine === "online");
+    if (r.uncertain || backup) box.append(h("p", { class: "unsure" }, backup ? "Less exact: the better translator can't be reached right now" : "Translated through English, so details can be wrong"));
     onDone(r);
   } catch (e) {
     if (old()) return;
@@ -1869,7 +1870,7 @@ async function renderSettings() {
   const email = h("input", { type: "email", placeholder: "you@example.com", value: settings.email, autocomplete: "email" });
   email.addEventListener("change", () => { settings.email = email.value.trim(); saveSettings(); toast(settings.email ? "Email saved on this device" : "Email removed"); });
   const online = h("fieldset", { class: "card pad" }, h("legend", {}, "Online translation"),
-    check("Better Turkish translations by AI", !!settings.cloud, (v) => { settings.cloud = v; saveSettings(); }),
+    check("Better translations by AI", !!settings.cloud, (v) => { settings.cloud = v; saveSettings(); }),
     h("p", { class: "fine" }, "Sentences you ask to translate are sent to Leselupe's server at Cloudflare and saved there for everyone, without your name. To count the daily limit, your device sends a random number. Your books are never sent. When this is off or you're offline, the translator on your device is used, which is less exact."),
     check("Use MyMemory when on-device translation isn't available", !!settings.online, (v) => { settings.online = v; saveSettings(); }),
     h("p", { class: "fine" }, "This sends the word or sentence to MyMemory, a free service with a daily limit. It's off unless you turn it on."),
