@@ -292,7 +292,9 @@
    "author": "Heinrich von Kleist",
    "isbn": [
     "9783141081138"
-   ]
+   ],
+   "bundled": "books/zerbrochne-krug.json", "pages": {"file": "books/zerbrochne-krug.pdf"}, "translations": {"tr": "books/zerbrochne-krug.tr.json", "en": "books/zerbrochne-krug.en.json"},
+   "note": "Free edition. Page numbers and spelling may differ from your school book."
   },
   {
    "id": "heimsuchung",

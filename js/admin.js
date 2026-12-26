@@ -43,7 +43,7 @@ export async function renderAdmin(ui) {
       h("p", {}, h("strong", {}, `${n(tr.today)} of ${n(tr.perDay)}`), " new sentences used today"),
       h("div", { class: "bar" }, h("span", { style: { width: Math.min(100, (100 * tr.today) / tr.perDay) + "%" } })),
       h("p", {}, `Resets at ${reset.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}, in ${left}`),
-      h("p", { class: "fine" }, `${n(tr.saved)} sentences saved in total. Saved sentences don't count again, and Emilia Galotti is built into the app, so it isn't counted here.`));
+      h("p", { class: "fine" }, `${n(tr.saved)} sentences saved in total. Saved sentences don't count again, and the books built into the app (Emilia Galotti, Der zerbrochene Krug) aren't counted here.`));
   }
 
   // Every book of one grade: the school list first, then other books the admin added to it.

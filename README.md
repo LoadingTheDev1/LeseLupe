@@ -12,7 +12,7 @@ Unofficial student project. No ads, no payments, no tracking, no accounts.
 
 ## What it does
 
-- **Library**: one tab per grade (Hazırlık to 12. Sınıf) with the books on the school list. Import your own PDF, EPUB or TXT and it goes to the right tab. *Emilia Galotti* is included because it's in the public domain.
+- **Library**: one tab per grade (Hazırlık to 12. Sınıf) with the books on the school list. Import your own PDF, EPUB or TXT and it goes to the right tab. *Emilia Galotti* and *Der zerbrochne Krug* are included because they're in the public domain.
 - **Tap a word**: base form, meanings in Turkish (the default) or English, separable verbs (*geht … ab → abgehen*), compound words and Turkish endings. Uncertain results are marked as a best guess.
 - **Typos**: if a word is unknown, the dictionary suggests what may be meant. The text of a book is never changed.
 - **Translate a sentence**: on the device, after one download of 15 to 40 MB.
@@ -46,7 +46,7 @@ Data leaves the device only in these cases:
 
 ## Translated sentences
 
-The model on the device goes through English and is often wrong in Turkish, so the book server (`server/books/worker.js`, `POST /translate`) uses Gemma 4 on Cloudflare Workers AI. It keeps every sentence, so each one is translated once. Limits: 150 new sentences a device and 6,500 in total a day (constants at the top of the file). After that, or offline, the app uses the model on the device. The admin page shows how many were used. `books/emilia-galotti.tr.json` and `.en.json` hold finished translations of a whole book (`"translations"` in `data/catalog.json`); they were made by AI, then read through and corrected line by line by a second AI; no teacher has checked them.
+The model on the device goes through English and is often wrong in Turkish, so the book server (`server/books/worker.js`, `POST /translate`) uses Gemma 4 on Cloudflare Workers AI. It keeps every sentence, so each one is translated once. Limits: 150 new sentences a device and 6,500 in total a day (constants at the top of the file). After that, or offline, the app uses the model on the device. The admin page shows how many were used. The `.tr.json` and `.en.json` files in `books/` hold finished translations of a whole book (`"translations"` in `data/catalog.json`). Both books were translated by AI (*Emilia Galotti* was also corrected line by line by a second AI); no teacher has checked them.
 
 ## Copyright rule
 
@@ -103,7 +103,7 @@ The admin's device turns the PDF into text, and that text goes to the server. PD
 5. Only for a database made before 27 December 2026: `npx wrangler@4.60.0 d1 execute leselupe-books --remote --file upgrade-pages.sql`, once.
 6. Put the address of the server into `BOOKS_URL` in `js/online.js`.
 
-Books that students import themselves are never uploaded. PDFs open on their real pages, where German and English words can be tapped (`js/pages.js`, `js/pagetext.js`), with a button to switch to the text. All books turn like a real book, one page upright and two on wide screens; text (EPUB, TXT, text view) is laid out in pages first. Pages flip by swiping, tapping beside the text or the arrow keys (`js/flip.js`). The built-in *Emilia Galotti* gets its pages from `pages` in `data/catalog.json`; that PDF was typeset for this app from the public-domain text.
+Books that students import themselves are never uploaded. PDFs open on their real pages, where German and English words can be tapped (`js/pages.js`, `js/pagetext.js`), with a button to switch to the text. All books turn like a real book, one page upright and two on wide screens; text (EPUB, TXT, text view) is laid out in pages first. Pages flip by swiping, tapping beside the text or the arrow keys (`js/flip.js`). The built-in *Emilia Galotti* gets its pages from `pages` in `data/catalog.json`; that PDF was typeset for this app from the public-domain text. *Der zerbrochne Krug* works the same way: its text is in `tools/krug.txt`, and `python tools/build-krug.py` makes the text and the pages from it. Changing the text changes the sentences, so their translations have to be updated too.
 
 ## Ideas for version 2
 
@@ -114,6 +114,7 @@ Sharing student texts by link (built, but switched off with `TEXTS_ON` in `js/ap
 | What | Source | Licence |
 |---|---|---|
 | *Emilia Galotti* (Lessing, 1772) | [Project Gutenberg 9108](https://www.gutenberg.org/ebooks/9108), without its header, footer and notes | Public domain |
+| *Der zerbrochne Krug* (Kleist, 1811) | [DraCor](https://dracor.org), checked against the [first print of 1811](https://de.wikisource.org/wiki/Der_zerbrochne_Krug) on Wikisource. The longer twelfth scene ("Variant") follows the text put online by Michael Mandelartz, Meiji University | Public domain (DraCor: CC0) |
 | Book lists | [Alman Lisesi 2026/2027](https://www.ds-istanbul.net/kitap-listesi), titles and authors only | |
 | German and Turkish dictionary | [Wiktionary](https://en.wiktionary.org) via [kaikki.org](https://kaikki.org) | CC BY-SA 4.0 |
 | Turkish translations of words | [FreeDict](https://freedict.org) deu-tur, eng-tur | GPL 2 or later |

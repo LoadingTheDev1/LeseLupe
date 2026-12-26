@@ -160,7 +160,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v27"; // the same as VERSION in sw.js
+const APP = "leselupe-v28"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, "Made by ", h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -437,6 +437,7 @@ function schoolTile(c) {
   return h("div", { class: "tile-book" },
     h("button", { class: "tile-main", "aria-label": ready ? `Read ${c.title} by ${c.author}` : `Add your copy of ${c.title} by ${c.author}`, onclick: () => (ready ? openBundled(c) : pickFiles(c.id)) },
       cover(c, "", !ready), h("span", { class: "tile-state" }, ready ? "Ready to read" : h("span", { class: "add" }, icon("plus"), "Add copy"))),
+    c.note ? h("p", { class: "tile-note" }, c.note) : null,
     c.words ? h("a", { class: "tile-link", href: "#/class/" + c.id }, "Class words") : null);
 }
 const onlineTile = (o) => h("div", { class: "tile-book" },
@@ -449,6 +450,7 @@ function ownTile(b, saved, open = null) {
     h("a", { class: "tile-main", href: "#/read/" + encodeURIComponent(b.id), onclick: open && ((e) => { e.preventDefault(); open(); }), "aria-label": `Read ${b.title}. ${state}` }, cover(b),
       h("span", { class: "bar" }, h("span", { style: { width: pct + "%" } })),
       h("span", { class: "tile-state" }, state + (saved ? `, ${saved} ${saved === 1 ? "word" : "words"}` : ""))),
+    b.source === "school" && schoolBook(b.catalogId)?.note ? h("p", { class: "tile-note" }, schoolBook(b.catalogId).note) : null,
     schoolBook(b.catalogId)?.words ? h("a", { class: "tile-link", href: "#/class/" + b.catalogId }, "Class words") : null,
     h("button", { class: "icon-btn tile-more", "aria-label": `Options for ${b.title}`, html: I.more, onclick: () => bookOptions(b) }));
 }
@@ -805,6 +807,7 @@ function showSection(i, where = null) {
   closeSheet();
   const { flow, tocSel } = R.els;
   flow.textContent = "";
+  flow.classList.toggle("verse", R.blocks.slice(s.start, s.end).some((b) => b.s.includes("\n")));
   for (let k = s.start; k < s.end; k++) {
     const b = R.blocks[k];
     flow.append(h(b.h ? "h2" : "p", { dataset: { i: String(k) } }, b.s));
