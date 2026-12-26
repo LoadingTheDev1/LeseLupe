@@ -46,7 +46,7 @@ Data leaves the device only in these cases:
 
 ## Translated sentences
 
-The model on the device goes through English and is often wrong in Turkish, so the book server (`server/books/worker.js`, `POST /translate`) uses Gemma 4 on Cloudflare Workers AI. It keeps every sentence, so each one is translated once. Limits: 150 new sentences a device and 6,500 in total a day (constants at the top of the file). After that, or offline, the app uses the model on the device. The admin page shows how many were used. `books/emilia-galotti.tr.json` and `.en.json` hold finished translations of a whole book (`"translations"` in `data/catalog.json`); they were made by AI and not checked by a person.
+The model on the device goes through English and is often wrong in Turkish, so the book server (`server/books/worker.js`, `POST /translate`) uses Gemma 4 on Cloudflare Workers AI. It keeps every sentence, so each one is translated once. Limits: 150 new sentences a device and 6,500 in total a day (constants at the top of the file). After that, or offline, the app uses the model on the device. The admin page shows how many were used. `books/emilia-galotti.tr.json` and `.en.json` hold finished translations of a whole book (`"translations"` in `data/catalog.json`); they were made by AI, then read through and corrected line by line by a second AI; no teacher has checked them.
 
 ## Copyright rule
 
