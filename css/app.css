@@ -366,6 +366,9 @@ mark.lu-active { background: var(--mark); color: var(--mark-ink); }
 .sheet-head { position: sticky; top: 0; display: flex; align-items: center; gap: 2px; padding: 8px 6px 8px 16px; background: var(--head); color: var(--head-ink); z-index: 1; }
 .sheet-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .sheet-title .w { font-family: var(--display); font-size: 1.9rem; line-height: 1.05; font-weight: 700; overflow-wrap: anywhere; }
+.to-lang { display: flex; flex: none; margin-right: 4px; border: 1.5px solid currentColor; border-radius: var(--radius); overflow: hidden; }
+.to-lang button { min-width: 40px; min-height: 36px; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+.to-lang button[aria-pressed="true"] { background: var(--head-ink); color: var(--head); }
 .sheet-title .pos { font-size: 0.85rem; }
 .sheet-title .label { font-size: 1.05rem; font-weight: 600; }
 .sheet-body { padding: 14px 16px 16px; display: grid; gap: 12px; }

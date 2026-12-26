@@ -159,7 +159,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v20"; // the same as VERSION in sw.js
+const APP = "leselupe-v21"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, "Made by ", h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -492,7 +492,7 @@ function tapButtons() {
   const targetBtn = h("button", { class: "btn small", title: "Switch the translation language" });
   const drawTarget = () => { targetBtn.textContent = "→ " + settings.target.toUpperCase(); targetBtn.setAttribute("aria-label", `Translate into ${LANG_NAMES[settings.target]}. Tap to switch.`); };
   targetBtn.addEventListener("click", () => { chooseTarget(settings.target === "tr" ? "en" : "tr"); drawTarget(); closeSheet(); toast(`Translating into ${LANG_NAMES[settings.target]}`); });
-  drawTarget();
+  drawTarget(); targetChanged = drawTarget;
   const modeBtn = h("button", { class: "btn small mode", "aria-pressed": settings.tapMode === "sentence" ? "true" : "false", title: "Switch between tapping words and tapping sentences" }, settings.tapMode === "sentence" ? "Sentence" : "Word");
   modeBtn.addEventListener("click", () => {
     settings.tapMode = settings.tapMode === "sentence" ? "word" : "sentence";
@@ -983,11 +983,17 @@ function engineNote(engine) {
   return engine === "device" ? "Translated on your device" : engine === "online" ? "Translated online by MyMemory" : engine === "ai" || engine === "book" ? "Translated by AI, can contain mistakes" : "";
 }
 
-function sheetFrame(titleNode, onSpeak) {
+let targetChanged = () => {}; // keeps the button in the reader's top bar up to date
+/** Turkish or English, right in the window. `again` opens the same word or sentence in the other language. */
+function targetSwitch(again) {
+  return h("div", { class: "to-lang", role: "group", "aria-label": "Translate into" }, ["tr", "en"].map((t) =>
+    h("button", { "aria-pressed": String(settings.target === t), "aria-label": LANG_NAMES[t], onclick: () => { if (settings.target === t) return; chooseTarget(t); targetChanged(); again(); } }, t.toUpperCase())));
+}
+function sheetFrame(titleNode, onSpeak, again) {
   sheet.textContent = "";
   const body = h("div", { class: "sheet-body" });
   sheet.append(
-    h("div", { class: "sheet-head" }, titleNode,
+    h("div", { class: "sheet-head" }, titleNode, targetSwitch(again),
       onSpeak ? h("button", { class: "icon-btn", "aria-label": "Read aloud", html: I.speak, onclick: onSpeak }) : null,
       h("button", { class: "icon-btn close", "aria-label": "Close", html: I.close, onclick: closeSheet })),
     body);
@@ -1048,7 +1054,7 @@ function whyText(r) {
   return "";
 }
 
-async function openWord(typed, sentence, rect, at = null, choice = null) {
+async function openWord(typed, sentence, rect, at = null, choice = null, asked = false) {
   const token = ++lookupToken;
   const startAt = at, src = R.book.lang, tgt = settings.target, student = R.book.source === "text", original = sentence;
   let word = typed, full = sentence, fix = null, meant = "";
@@ -1074,7 +1080,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null) {
     bookId: R.book.id, bookTitle: R.book.title, lang: src, target: tgt,
   };
   const posEl = h("span", { class: "pos" });
-  const body = sheetFrame(h("div", { class: "sheet-title" }, h("span", { class: "w", lang: src }, word), posEl), () => speak(word, src));
+  const body = sheetFrame(h("div", { class: "sheet-title" }, h("span", { class: "w", lang: src }, word), posEl), () => speak(word, src), () => openWord(typed, original, rect, startAt, choice, ctxTr.asked));
   const mainEl = h("div", { class: "meaning" }, h("p", { class: "loading" }, "Looking up…"));
   const extraEl = h("div", { class: "extra" });
   const ctxTr = h("div", { class: "ctx-tr" });
@@ -1098,9 +1104,10 @@ async function openWord(typed, sentence, rect, at = null, choice = null) {
 
   if (src !== tgt) {
     const show = () => translateInto(ctxTr, sentence, src, tgt, token, (r) => { entry.sentenceTr = r.text; addNote(engineNote(r.engine)); }, () => placeSheet(rect));
-    ctxTr.append(h("button", { class: "btn small ctx-btn", onclick: show }, "Translate sentence"));
+    ctxTr.append(h("button", { class: "btn small ctx-btn", onclick: () => { ctxTr.asked = true; show(); } }, "Translate sentence"));
     // Shown right away if it costs nothing: finished translations, or the translator on the device where no better one exists.
-    if (settings.sentenceToo) (async () => {
+    if (asked) { ctxTr.asked = true; show(); }
+    else if (settings.sentenceToo) (async () => {
       const free = await readyTranslation(sentence, src, tgt, bookTranslations()) || (!cloudFits(src, tgt) || settings.cloud === false) && await engine.missingMB(src, tgt) === 0;
       if (free && token === lookupToken && !ctxTr.run) show();
     })().catch(() => {});
@@ -1234,10 +1241,10 @@ async function openText(text, range, label) {
   const src = R.book.lang, tgt = settings.target;
   const rect = range ? range.getBoundingClientRect() : null;
   const entry = { key: text.toLowerCase(), word: text, lemma: "", pos: label.toLowerCase(), tr: "", def: "", sentence: text, sentenceTr: "", uncertain: false, bookId: R.book.id, bookTitle: R.book.title, lang: src, target: tgt };
-  const body = sheetFrame(h("div", { class: "sheet-title" }, h("span", { class: "label" }, label)), () => speak(text, src));
+  const body = sheetFrame(h("div", { class: "sheet-title" }, h("span", { class: "label" }, label)), () => speak(text, src), () => openText(text, range, label));
   const out = h("div", { class: "main-tr" });
   const note = h("p", { class: "source-note" });
-  body.append(h("p", { class: "ctx-src big", lang: src }, text), src === tgt ? h("p", { class: "fine" }, `This book is already in ${LANG_NAMES[tgt]}. You can change the translation language in Settings.`) : out, await saveControls(() => entry), note);
+  body.append(h("p", { class: "ctx-src big", lang: src }, text), src === tgt ? h("p", { class: "fine" }, `This book is already in ${LANG_NAMES[tgt]}. Choose the other language above to translate it.`) : out, await saveControls(() => entry), note);
   if (token !== lookupToken) return;
   placeSheet(rect);
   if (src === tgt) return;
