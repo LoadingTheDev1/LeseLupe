@@ -1,4 +1,4 @@
-// Shows the real pages of a PDF, one under the other. Only the pages near the screen are drawn, so long books don't fill the memory.
+// The real pages of a PDF. Only the open pages and their neighbours are drawn, so long books don't fill the memory.
 export async function openPdf(bytes) {
   const pdfjs = await import("../vendor/pdf.min.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdf.worker.min.mjs", import.meta.url).href;
@@ -27,65 +27,51 @@ export async function previews(bytes, numbers, width = 220) {
   } finally { doc.destroy(); }
 }
 
-/** `onDrawn(i)` runs each time page i appears. */
-export async function showPages(box, bytes, { onError = () => {}, onDrawn = () => {} } = {}) {
+/** `onDrawn(i)` runs each time page i is drawn, `onShape()` when an open page turns out to have another shape than the first one. */
+export async function loadPages(bytes, { onDrawn = () => {}, onShape = () => {} } = {}) {
   const doc = await openPdf(bytes), first = (await doc.getPage(1)).getViewport({ scale: 1 }), slots = [];
-  let closed = false;
+  let closed = false, width = 0, turn = 0;
   for (let n = 1; n <= doc.numPages; n++) {
     const el = document.createElement("div");
     el.className = "pdf-page"; el.dataset.i = String(n - 1);
     el.setAttribute("role", "img"); el.setAttribute("aria-label", `Page ${n} of ${doc.numPages}`);
-    el.style.aspectRatio = `${first.width} / ${first.height}`;
-    slots.push({ el, n, want: false, busy: false, task: null, canvas: null });
-    box.append(el);
+    slots.push({ el, n, ratio: first.width / first.height, want: false, task: null, canvas: null, drawn: 0, failed: false });
   }
-  async function paint(s) {
-    if (s.busy) s.again = true; // the size changed while drawing
-    if (s.busy || closed) return;
-    s.busy = true; s.again = false;
+  const drop = (s) => { s.want = false; s.task?.cancel(); if (s.canvas) { free(s.canvas); s.canvas = null; s.drawn = 0; } };
+  async function paint(s, open) {
+    if (closed || !s.want || s.failed || (s.canvas && Math.abs(s.drawn - width) <= width * 0.04)) return;
+    const w = width;
     try {
-      const page = await doc.getPage(s.n);
-      if (!s.want || closed) return;
-      const v = page.getViewport({ scale: 1 });
-      s.el.style.aspectRatio = `${v.width} / ${v.height}`;
-      const { canvas, task } = draw(page, s.el.clientWidth);
+      const page = await doc.getPage(s.n), v = page.getViewport({ scale: 1 }), ratio = v.width / v.height;
+      if (closed || !s.want) return;
+      if (Math.abs(ratio - s.ratio) > 0.005) { s.ratio = ratio; if (open) onShape(); }
+      s.task?.cancel();
+      const { canvas, task } = draw(page, w);
       s.task = task;
-      await task.promise;
-      if (!s.want || closed) { free(canvas); return; }
+      try { await task.promise; } catch (e) { free(canvas); throw e; } finally { if (s.task === task) s.task = null; }
+      if (closed || !s.want) { free(canvas); return; }
       if (s.canvas) free(s.canvas);
-      s.canvas = canvas; s.el.prepend(canvas); onDrawn(s.n - 1);
-      page.cleanup();
+      s.canvas = canvas; s.drawn = w; s.el.prepend(canvas); onDrawn(s.n - 1);
     } catch (e) {
-      if (e?.name !== "RenderingCancelledException" && !closed) { console.error(e); s.el.textContent = "This page can't be shown."; onError(e); }
-    } finally {
-      s.task = null; s.busy = false;
-      if (s.want && (s.again || !s.canvas && !s.el.textContent) && !closed) paint(s); // it left the screen and came back while drawing
+      if (e?.name !== "RenderingCancelledException" && !closed) { console.error(e); s.failed = true; s.el.textContent = "This page can't be shown."; }
     }
   }
-  const seen = new IntersectionObserver((entries) => {
-    for (const e of entries) {
-      const s = slots[+e.target.dataset.i];
-      s.want = e.isIntersecting;
-      if (s.want) { if (!s.canvas) paint(s); } else { s.task?.cancel(); if (s.canvas) { free(s.canvas); s.canvas = null; } }
-    }
-  }, { rootMargin: "120% 0px" });
-  slots.forEach((s) => seen.observe(s.el));
-  // After turning the iPad the pages have another width, so they are drawn again.
-  let width = box.clientWidth, timer = 0;
-  const resized = new ResizeObserver(() => {
-    if (Math.abs(box.clientWidth - width) < 40) return;
-    width = box.clientWidth; clearTimeout(timer);
-    timer = setTimeout(() => slots.forEach((s) => { if (s.want) paint(s); }), 250);
-  });
-  resized.observe(box);
   return {
     count: doc.numPages, slots,
+    /** Draws the pages in `open` first and then those in `near`, `w` CSS pixels wide. The memory of all others is given back. */
+    async show(open, near, w) {
+      const mine = ++turn, wanted = new Set([...open, ...near]);
+      width = w;
+      for (const [i, s] of slots.entries()) if (wanted.has(i)) s.want = true; else if (s.want) drop(s);
+      await Promise.all(open.map((i) => paint(slots[i], true)));
+      for (const i of near) { if (mine !== turn || closed) return; await paint(slots[i], false); }
+    },
     /** The words on page i and where they are; read once per page. */
     words(i) {
       const s = slots[i];
       if (!s) return Promise.resolve(null);
       return (s.words ??= (async () => { const [pdfjs, { readPage }] = await Promise.all([import("../vendor/pdf.min.mjs"), import("./pagetext.js")]); return readPage(await doc.getPage(i + 1), pdfjs); })());
     },
-    close() { closed = true; clearTimeout(timer); seen.disconnect(); resized.disconnect(); for (const s of slots) { s.task?.cancel(); if (s.canvas) free(s.canvas); } doc.destroy(); },
+    close() { closed = true; slots.forEach(drop); doc.destroy(); },
   };
 }

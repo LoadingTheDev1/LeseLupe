@@ -1,6 +1,6 @@
 import * as db from "./db.js";
 import { importFile, buildSections, finalizeBook } from "./importers.js";
-import { showPages, openPdf } from "./pages.js";
+import { loadPages, openPdf } from "./pages.js";
 import { joinPages } from "./pagetext.js";
 import { WORD_RE, wordAt, sentenceInBlocks, countWords } from "./text.js";
 import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, readyTranslation, cloudFits } from "./translate.js";
@@ -8,7 +8,7 @@ import * as engine from "./engine.js";
 import { lookup, toTurkish, englishStems } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
 import { textWords } from "./textwords.js";
-import { bookSize, makePages, onSwipe, splitsWords, turnPage } from "./flip.js";
+import { bookSize, endTurn, makePages, openAt, pageControls, pdfSize, splitsWords, turnPage } from "./flip.js";
 import { BOOKS_URL, knownBooks, refreshBooks, fetchBook } from "./online.js";
 import { renderAdmin } from "./admin.js";
 import { GAMES, play } from "./games.js";
@@ -160,7 +160,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v26"; // the same as VERSION in sw.js
+const APP = "leselupe-v27"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, "Made by ", h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -571,7 +571,7 @@ async function renderReader(id) {
   R = { book, blocks, before, sections, sec: 0, pendingSecs: 0, lastActivity: Date.now() };
 
   const tocSel = h("select", { class: "toc", "aria-label": "Chapter" }, sections.map((s, i) => h("option", { value: String(i) }, s.title)));
-  tocSel.addEventListener("change", () => showSection(+tocSel.value, null));
+  tocSel.addEventListener("change", () => { endTurn(); showSection(+tocSel.value); });
   const typeBtn = h("button", { class: "icon-btn", "aria-label": "Theme and text size", html: I.type });
   const typePanel = h("div", { class: "type-panel card", hidden: true }, themePicker(), sizeSlider(),
     h("label", { class: "field" }, h("span", {}, "Line spacing"),
@@ -621,26 +621,11 @@ async function renderReader(id) {
     const r = flow.getBoundingClientRect();
     if (e.clientX < r.left) flip(-1); else if (e.clientX > r.right) flip(1);
   });
-  onSwipe(stage, (d) => { typePanel.hidden = true; flip(d); }, () => selecting() || (window.visualViewport?.scale || 1) > 1.05);
-  let wheelAt = 0;
-  stage.addEventListener("wheel", (e) => {
-    const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-    if (e.ctrlKey || Math.abs(d) < 8) return;
-    onAct();
-    if (Date.now() - wheelAt > 350) { wheelAt = Date.now(); flip(d > 0 ? 1 : -1); }
-  }, { passive: true });
-  const onKey = (e) => {
-    onAct();
-    if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.("input, select, textarea, #sheet")) return;
-    if (e.key === "ArrowRight" || e.key === "PageDown") flip(1);
-    else if (e.key === "ArrowLeft" || e.key === "PageUp") flip(-1);
-    else return;
-    e.preventDefault();
-  };
+  const stopControls = pageControls(stage, (d) => { typePanel.hidden = true; flip(d); }, { onAct, swipe: () => !selecting() });
   flow.addEventListener("scroll", () => { if (R?.pager.settle()) { R.place = R.pager.place(); updateProgress(); } });
   // The pages are made again when the screen, the text size or the font changes.
   let again = 0;
-  const redo = () => { closeSheet(); cancelAnimationFrame(again); again = requestAnimationFrame(relayout); };
+  const redo = () => { closeSheet(); endTurn(); cancelAnimationFrame(again); again = requestAnimationFrame(relayout); };
   const onFont = () => relayout(); // the word window can load a font too, so it stays open
   let size = stage.clientWidth + "x" + stage.clientHeight;
   const watch = new ResizeObserver(() => { const now = stage.clientWidth + "x" + stage.clientHeight; if (now !== size) { size = now; redo(); } });
@@ -662,7 +647,6 @@ async function renderReader(id) {
     openPhrase(text, range);
   });
   window.addEventListener("pointerdown", onAct);
-  window.addEventListener("keydown", onKey);
   document.addEventListener("selectionchange", onSel);
   const stopClock = readingClock();
 
@@ -671,7 +655,7 @@ async function renderReader(id) {
     cancelAnimationFrame(again); watch.disconnect();
     document.fonts?.removeEventListener?.("loadingdone", onFont);
     window.removeEventListener("pointerdown", onAct);
-    window.removeEventListener("keydown", onKey);
+    stopControls();
     document.removeEventListener("selectionchange", onSel);
     flushProgress();
     if (HL) { CSS.highlights.delete("lu-active"); CSS.highlights.delete("lu-saved"); }
@@ -686,59 +670,73 @@ function readingClock() {
   return () => { clearInterval(timer); document.removeEventListener("visibilitychange", onHide); };
 }
 
-/** The reader for books shown as their real PDF pages. With `tap`, words on the page can be looked up. */
+/** The reader for books shown as their real PDF pages, which turn like the pages of a book. With `tap`, words on the page can be looked up. */
 async function renderPages(book, pdf, tap = false, switcher = null) {
   const count = book.pages, here = location.hash;
-  let fitted = false, tapCount = 0, at = Math.min(count - 1, book.progress?.block || 0), pages = null, queued = false, over = false;
+  // `at` is the page the reader is on, `open` what lies open: one page, or two with null for an empty half.
+  let tapCount = 0, at = Math.min(count - 1, book.progress?.block || 0), open = [at], size = null, pages = null, over = false, busy = false, saveSoon = 0;
   R = { book, pendingSecs: 0, lastActivity: Date.now() };
-  // Zoom: 1 = as wide as the screen. The place in the middle of the screen stays where it is.
-  const STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+  const STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3]; // zoom: 1 = as wide as the screen
   const smaller = h("button", { class: "btn small", "aria-label": "Zoom out", onclick: () => step(-1) }, "−"), bigger = h("button", { class: "btn small", "aria-label": "Zoom in", onclick: () => step(1) }, "+");
   const fitBtn = h("button", { class: "btn small fit", onclick: () => zoomTo(settings.zoom === "page" ? 1 : "page") });
-  const fullWidth = () => Math.min(900, scroller.clientWidth - 20);
-  const zoomNow = () => {
-    if (settings.zoom !== "page") return +settings.zoom || 1;
-    const r = pages?.slots[at]?.el.getBoundingClientRect(), nav = $(".secnav").getBoundingClientRect().height;
-    return r?.width ? Math.max(0.3, Math.min(1, ((window.innerHeight - topOffset() - nav - 16) * r.width) / r.height / fullWidth())) : 1;
-  };
-  const applyZoom = () => {
-    const z = zoomNow();
-    box.style.width = Math.round(fullWidth() * z) + "px";
-    fitBtn.textContent = Math.round(z * 100) + "%";
+  const pageSel = h("select", { class: "toc", "aria-label": "Page" }, Array.from({ length: count }, (_, i) => h("option", { value: String(i) }, `${i + 1} of ${count}`)));
+  const pctEl = h("span", { class: "pct" }, "0%"), barFill = h("span"), loading = h("p", { class: "loading pdf-loading" }, "Opening the pages");
+  const paper = h("div", { class: "pdf-paper" + (tap ? " tap" : ""), lang: book.lang }), bookEl = h("div", { class: "book", hidden: true }, paper), stage = h("div", { class: "stage pdf-stage" }, loading, bookEl);
+  const prevBtn = h("button", { class: "btn small", onclick: () => flipTo(-1) }, icon("prev"), "Previous"), nextBtn = h("button", { class: "btn small", onclick: () => flipTo(1) }, "Next", icon("next"));
+  view.append(h("div", { class: "reader flip" },
+    h("header", { class: "rbar" }, h("a", { class: "icon-btn", href: "#/library", "aria-label": "Back to library", html: I.back }), h("div", { class: "rtitle" }, h("strong", {}, book.title), pageSel), tap ? tapButtons() : null, switcher, tap && schoolBook(book.catalogId)?.words ? h("a", { class: "icon-btn", href: "#/class/" + book.catalogId, "aria-label": "Class words for this book", html: I.toc }) : null, pctEl),
+    stage, h("nav", { class: "secnav pages-nav", "aria-label": "Pages" }, prevBtn, h("div", { class: "bar thin" }, barFill), h("div", { class: "zoom", role: "group", "aria-label": "Zoom" }, smaller, fitBtn, bigger), nextBtn)));
+
+  const shown = () => open.filter((i) => i != null);
+  /** Lays the pages at `at` open in the right size and has them drawn. */
+  const layout = () => {
+    if (!pages || over) return;
+    const st = getComputedStyle(stage), W = Math.floor(stage.offsetWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight)), H = Math.floor(stage.offsetHeight - parseFloat(st.paddingTop) - parseFloat(st.paddingBottom));
+    size = pdfSize(W, H, pages.slots[at].ratio, settings.zoom === "page" ? "page" : +settings.zoom || 1);
+    const { per, page, height, scale } = size, box = page / height;
+    open = openAt(at, count, per);
+    paper.classList.toggle("spread", per === 2);
+    bookEl.classList.toggle("only-right", open[0] == null); bookEl.classList.toggle("only-left", per === 2 && open[1] == null);
+    paper.style.width = page * per + "px"; paper.style.height = height + "px";
+    stage.classList.toggle("fits", page * per <= W && height <= H + 1);
+    paper.replaceChildren(...open.map((i) => {
+      if (i == null) return h("div", { class: "half none" });
+      const { el, ratio } = pages.slots[i]; // a page of another shape is fitted into its half
+      el.style.width = Math.min(1, ratio / box) * 100 + "%"; el.style.height = Math.min(1, box / ratio) * 100 + "%";
+      return h("div", { class: "half" }, el);
+    }));
+    fitBtn.textContent = Math.round(scale * 100) + "%";
     fitBtn.setAttribute("aria-label", settings.zoom === "page" ? "Fit the width of the screen" : "Show the whole page");
     fitBtn.title = fitBtn.getAttribute("aria-label");
-    smaller.disabled = z <= STEPS[0]; bigger.disabled = z >= STEPS.at(-1);
-  };
-  const zoomTo = (z) => {
-    if (!pages) return;
-    const s = pages.slots[at], mid = topOffset() + (window.innerHeight - topOffset()) * 0.4, before = s.el.getBoundingClientRect();
-    const fy = (mid - before.top) / before.height, fx = (scroller.scrollLeft + scroller.clientWidth / 2) / scroller.scrollWidth;
-    settings.zoom = z; saveSettings(); closeSheet(); applyZoom();
-    scroller.scrollLeft = fx * scroller.scrollWidth - scroller.clientWidth / 2;
-    if (z === "page") jump(at); else { const r = s.el.getBoundingClientRect(); window.scrollTo(0, window.scrollY + r.top + fy * r.height - mid); }
+    smaller.disabled = scale <= STEPS[0]; bigger.disabled = scale >= STEPS.at(-1);
+    const seen = shown(), near = [1, 2, -1, -2].slice(0, per === 2 ? 4 : 3).map((d) => (d > 0 ? seen.at(-1) : seen[0]) + d).filter((i) => i >= 0 && i < count && (per === 2 || Math.abs(i - at) === 1));
+    pages.show(seen, near, page);
     mark();
   };
-  const step = (d) => { const z = zoomNow(), next = d > 0 ? STEPS.find((x) => x > z + 0.01) : STEPS.findLast((x) => x < z - 0.01); if (next) zoomTo(next); };
-  const pageSel = h("select", { class: "toc", "aria-label": "Page" }, Array.from({ length: count }, (_, i) => h("option", { value: String(i) }, `${i + 1} of ${count}`)));
-  const pctEl = h("span", { class: "pct" }, "0%"), barFill = h("span"), box = h("div", { class: "pdf-pages", lang: book.lang }), scroller = h("div", { class: "pdf-scroll" }, box), loading = h("p", { class: "loading pdf-loading" }, "Opening the pages");
-  const prevBtn = h("button", { class: "btn small", onclick: () => jump(at - 1) }, icon("prev"), "Previous"), nextBtn = h("button", { class: "btn small", onclick: () => jump(at + 1) }, "Next", icon("next"));
-  view.append(h("div", { class: "reader" },
-    h("header", { class: "rbar" }, h("a", { class: "icon-btn", href: "#/library", "aria-label": "Back to library", html: I.back }), h("div", { class: "rtitle" }, h("strong", {}, book.title), pageSel), tap ? tapButtons() : null, switcher, tap && schoolBook(book.catalogId)?.words ? h("a", { class: "icon-btn", href: "#/class/" + book.catalogId, "aria-label": "Class words for this book", html: I.toc }) : null, pctEl),
-    loading, scroller, h("nav", { class: "secnav pages-nav", "aria-label": "Pages" }, prevBtn, h("div", { class: "bar thin" }, barFill), h("div", { class: "zoom", role: "group", "aria-label": "Zoom" }, smaller, fitBtn, bigger), nextBtn)));
-  const jump = (i) => { const s = pages?.slots[i]; if (s) window.scrollTo(0, s.el.getBoundingClientRect().top + window.scrollY - topOffset() - 8); };
   const mark = () => {
-    queued = false;
-    if (!pages || !R) return;
-    const middle = topOffset() + (window.innerHeight - topOffset()) * 0.4, end = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 6;
-    const found = pages.slots.findIndex((s) => s.el.getBoundingClientRect().bottom > middle);
-    at = end || found < 0 ? count - 1 : found;
-    const pct = at === count - 1 ? 100 : (at / count) * 100, p = R.book.progress;
+    const seen = shown(), last = seen.at(-1) === count - 1, pct = last ? 100 : (at / count) * 100, p = R.book.progress;
     if (p.block !== at || p.percent !== pct) { p.block = at; p.percent = pct; R.dirty = true; }
     if (pct === 100 && !p.finishedAt) { p.finishedAt = Date.now(); R.dirty = true; }
-    pctEl.textContent = Math.round(pct) + "%"; barFill.style.width = pct + "%"; pageSel.value = String(at); prevBtn.disabled = at === 0; nextBtn.disabled = at === count - 1;
+    pctEl.textContent = Math.round(pct) + "%"; barFill.style.width = pct + "%"; pageSel.value = String(at); prevBtn.disabled = seen[0] === 0; nextBtn.disabled = last;
+    clearTimeout(saveSoon);
+    saveSoon = setTimeout(() => { if (!over && R?.dirty) { R.dirty = false; db.put("books", R.book).catch(() => {}); } }, 400);
   };
+  const flipTo = (d) => {
+    const seen = shown(), next = d > 0 ? seen.at(-1) + 1 : seen[0] - 1;
+    if (!pages || next < 0 || next >= count) return;
+    closeSheet();
+    turnPage(bookEl, paper, d, () => { at = size.per === 2 ? openAt(next, count, 2).find((i) => i != null) : next; layout(); });
+    stage.scrollTop = 0;
+  };
+  // Zooming keeps the middle of the screen where it is.
+  const zoomTo = (z) => {
+    if (!pages) return;
+    const fx = (stage.scrollLeft + stage.clientWidth / 2) / stage.scrollWidth, fy = (stage.scrollTop + stage.clientHeight / 2) / stage.scrollHeight;
+    settings.zoom = z; saveSettings(); closeSheet(); endTurn(); layout();
+    stage.scrollLeft = fx * stage.scrollWidth - stage.clientWidth / 2; stage.scrollTop = fy * stage.scrollHeight - stage.clientHeight / 2;
+  };
+  const step = (d) => { const z = size?.scale || 1, next = d > 0 ? STEPS.find((x) => x > z + 0.01) : STEPS.findLast((x) => x < z - 0.01); if (next) zoomTo(next); };
   const onAct = () => { if (R) R.lastActivity = Date.now(); };
-  const onScroll = () => { onAct(); if (R && Date.now() - opened > 3000) fitted = true; if (!queued) { queued = true; requestAnimationFrame(mark); } };
   const put = (el, boxes, cls) => boxes.map((b) => { const m = h("span", { class: "pdf-mark " + cls, style: { left: b.left * 100 + "%", top: b.top * 100 + "%", width: (b.right - b.left) * 100 + "%", height: (b.bottom - b.top) * 100 + "%" } }); el.append(m); return m; });
   // Words saved from any book get a dotted line, as in the text view.
   const underline = async (i) => {
@@ -747,52 +745,53 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
     s.el.querySelectorAll(".pdf-mark.saved").forEach((m) => m.remove());
     put(s.el, words.find((w) => keys.has(w.toLowerCase())), "saved");
   };
-  if (tap) {
-    R.markSaved = () => pages?.slots.forEach((s, i) => { if (s.canvas) underline(i).catch(console.error); });
-    box.addEventListener("click", async (e) => {
-      const el = e.target.closest(".pdf-page");
-      if (!el || !pages) { closeSheet(); return; }
-      const r = el.getBoundingClientRect(), i = +el.dataset.i, tapped = ++tapCount;
-      const found = (await pages.words(i)).hit((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-      if (over || tapped !== tapCount) return;
-      const whole = settings.tapMode === "sentence";
-      if (!found || (!whole && !found.word)) { closeSheet(); return; }
-      const [before, after] = await Promise.all([found.first ? pages.words(i - 1) : null, found.last ? pages.words(i + 1) : null]);
-      if (over || tapped !== tapCount) return;
-      const { sentence, at: start } = joinPages(found, before, after);
-      let marks = [];
-      // behaves like a text range for the popup
-      const range = { paint() { marks = put(el, whole ? found.sentenceBoxes : found.wordBoxes, "active"); }, getBoundingClientRect: () => { const a = marks.map((m) => m.getBoundingClientRect()), left = Math.min(...a.map((x) => x.left)), top = Math.min(...a.map((x) => x.top)), right = Math.max(...a.map((x) => x.right)), bottom = Math.max(...a.map((x) => x.bottom)); return { left, top, right, bottom, width: right - left, height: bottom - top }; } };
-      highlightRange(range);
-      if (whole) openSentence(sentence, range); else openWord(found.word, sentence, range.getBoundingClientRect(), start);
-    });
-  }
-  // Turning the iPad changes the height of every page, so go back to the same one.
-  let width = window.innerWidth;
-  const onResize = () => { if (window.innerWidth === width) return; width = window.innerWidth; const keep = at; requestAnimationFrame(() => { if (over) return; applyZoom(); jump(keep); }); };
-  pageSel.addEventListener("change", () => { fitted = true; jump(+pageSel.value); });
-  const stopClock = readingClock(), opened = Date.now();
-  window.addEventListener("scroll", onScroll, { passive: true });
+  if (tap) R.markSaved = () => pages?.slots.forEach((s, i) => { if (s.canvas) underline(i).catch(console.error); });
+  /** Looks up what was tapped. Returns false if there is no word at that place. */
+  const lookUp = async (e, el) => {
+    const r = el.getBoundingClientRect(), i = +el.dataset.i, tapped = ++tapCount, stale = () => over || tapped !== tapCount || !el.isConnected;
+    const found = (await pages.words(i)).hit((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    if (stale()) return true;
+    const whole = settings.tapMode === "sentence";
+    if (!found || (!whole && !found.word)) return false;
+    const [before, after] = await Promise.all([found.first ? pages.words(i - 1) : null, found.last ? pages.words(i + 1) : null]);
+    if (stale()) return true;
+    const { sentence, at: start } = joinPages(found, before, after);
+    let marks = [];
+    // behaves like a text range for the popup
+    const range = { paint() { marks = put(el, whole ? found.sentenceBoxes : found.wordBoxes, "active"); }, getBoundingClientRect: () => { const a = marks.map((m) => m.getBoundingClientRect()), left = Math.min(...a.map((x) => x.left)), top = Math.min(...a.map((x) => x.top)), right = Math.max(...a.map((x) => x.right)), bottom = Math.max(...a.map((x) => x.bottom)); return { left, top, right, bottom, width: right - left, height: bottom - top }; } };
+    highlightRange(range);
+    if (whole) openSentence(sentence, range); else openWord(found.word, sentence, range.getBoundingClientRect(), start);
+    return true;
+  };
+  // A tap on a word looks it up. A tap near the left or right edge turns the page, or closes what is open.
+  stage.addEventListener("pointerdown", () => { busy = !sheet.hidden; });
+  stage.addEventListener("click", async (e) => {
+    if (!pages) return;
+    const el = e.target.closest(".pdf-page"), wasBusy = busy;
+    if (tap && el && (await lookUp(e, el))) return;
+    if (over) return;
+    if (wasBusy) { closeSheet(); return; }
+    const r = stage.getBoundingClientRect(), b = paper.getBoundingClientRect(), left = Math.max(r.left, b.left), right = Math.min(r.right, b.right), edge = (right - left) * (tap ? 0.12 : 0.3);
+    if (e.clientX < left + edge) flipTo(-1); else if (e.clientX > right - edge) flipTo(1);
+  });
+  // On a zoomed page a swipe or the wheel moves the page instead, as long as it is bigger than the screen.
+  const stopControls = pageControls(stage, flipTo, { onAct, swipe: () => stage.scrollWidth <= stage.clientWidth + 2, wheel: () => stage.scrollHeight <= stage.clientHeight + 2 });
+  pageSel.addEventListener("change", () => { closeSheet(); endTurn(); at = +pageSel.value; layout(); stage.scrollTop = 0; });
+  let was = "";
+  const watch = new ResizeObserver(() => { const now = stage.offsetWidth + "x" + stage.offsetHeight; if (now !== was) { was = now; closeSheet(); endTurn(); layout(); } });
+  watch.observe(stage);
+  const stopClock = readingClock();
   window.addEventListener("pointerdown", onAct);
-  window.addEventListener("keydown", onAct);
-  window.addEventListener("resize", onResize);
   cleanup = () => {
-    over = true; stopClock(); pages?.close();
-    window.removeEventListener("scroll", onScroll);
+    over = true; stopClock(); stopControls(); watch.disconnect(); clearTimeout(saveSoon); pages?.close();
     window.removeEventListener("pointerdown", onAct);
-    window.removeEventListener("keydown", onAct);
-    window.removeEventListener("resize", onResize);
     flushProgress();
     R = null;
   };
   try {
-    const shown = await showPages(box, pdf, { onDrawn: (i) => {
-      if (tap) underline(i).catch(console.error);
-      // The page where the reader starts can have another shape than the cover, which is only known once it is drawn.
-      if (!fitted && pages && i === at) { fitted = true; if (settings.zoom === "page") { applyZoom(); jump(at); } }
-    } });
-    if (over) return shown.close();
-    pages = shown; applyZoom(); if (tap) box.classList.add("tap"); loading.remove(); jump(at); mark();
+    const loaded = await loadPages(pdf, { onDrawn: (i) => { if (tap) underline(i).catch(console.error); }, onShape: () => layout() });
+    if (over) return loaded.close();
+    pages = loaded; loading.remove(); bookEl.hidden = false; layout();
   } catch (e) {
     if (over || location.hash !== here) return;
     console.error(e); loading.className = "error pdf-loading"; loading.textContent = "The pages of this PDF can't be shown.";
@@ -1304,7 +1303,7 @@ async function openText(text, range, label) {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.hidden) closeSheet(); });
 document.addEventListener("pointerdown", (e) => {
   if (sheet.hidden) return;
-  if (sheet.contains(e.target) || (e.target.closest && e.target.closest("#page, .sel-btn, .pdf-pages.tap"))) return;
+  if (sheet.contains(e.target) || (e.target.closest && e.target.closest("#page, .sel-btn, .pdf-paper.tap"))) return;
   closeSheet();
 });
 window.addEventListener("resize", () => { if (!sheet.hidden) sheet.classList.toggle("bottom", window.matchMedia("(max-width: 700px)").matches); });

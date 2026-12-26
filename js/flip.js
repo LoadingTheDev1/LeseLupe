@@ -24,6 +24,21 @@ export function splitsWords(lang) {
   return split;
 }
 
+/** Which pages of a PDF are open at page `i`: like in a book, the cover lies alone and then 2-3, 4-5 and so on. null is an empty half. */
+export function openAt(i, count, per) {
+  if (per === 1) return [i];
+  if (i === 0) return [null, 0];
+  const left = i % 2 ? i : i - 1;
+  return [left, left + 1 < count ? left + 1 : null];
+}
+/** How big a PDF page is drawn. `zoom` is "page" (everything fits) or a part of the full width. */
+export function pdfSize(width, height, ratio, zoom) {
+  const full = Math.min(900, width), half = Math.min(width / 2, height * ratio), two = ratio < 1.05 && width > height * 1.15 && half >= 300;
+  if (zoom === "page") { const page = Math.floor(two ? half : Math.min(width, height * ratio)); return { per: two ? 2 : 1, page, height: Math.round(page / ratio), scale: page / full }; }
+  const page = Math.round(full * zoom);
+  return { per: two && page * 2 <= width ? 2 : 1, page, height: Math.round(page / ratio), scale: zoom };
+}
+
 export function makePages(flow) {
   let step = 1, count = 1, sheets = 1, per = 1, at = 0, starts = [], wide = 0;
 
@@ -96,6 +111,8 @@ export function makePages(flow) {
 }
 
 let stopTurn = null;
+/** Ends a turn that is still running, before a jump or a new layout. */
+export const endTurn = () => stopTurn?.();
 /** Turns a page of the book around the spine while `change` puts the new text in place. */
 export function turnPage(book, paper, d, change) {
   stopTurn?.();
@@ -107,7 +124,16 @@ export function turnPage(book, paper, d, change) {
     c.removeAttribute("id"); c.setAttribute("aria-hidden", "true"); c.classList.add("turning");
     if (two) c.style.clipPath = side === "left" ? "inset(0 50% 0 0)" : "inset(0 0 0 50%)";
     book.append(c); layers.push(c);
-    c.querySelector(".flow").scrollLeft = paper.querySelector(".flow").scrollLeft;
+    const flow = c.querySelector(".flow");
+    if (flow) flow.scrollLeft = paper.querySelector(".flow").scrollLeft;
+    // A copied canvas is empty, so its picture is copied too, no sharper than the screen.
+    const from = paper.querySelectorAll("canvas");
+    c.querySelectorAll("canvas").forEach((to, i) => {
+      const w = Math.min(from[i].width, Math.round(from[i].clientWidth * Math.min(2, devicePixelRatio || 1)));
+      if (!w) return;
+      to.width = w; to.height = Math.round(w * from[i].height / from[i].width);
+      to.getContext("2d").drawImage(from[i], 0, 0, to.width, to.height);
+    });
     return c;
   };
   const timing = { duration: two ? 520 : 400, easing: "cubic-bezier(.35,.1,.3,1)", fill: "both" };
@@ -130,11 +156,11 @@ export function turnPage(book, paper, d, change) {
     now.style.transformOrigin = "left center"; turn(now, -100, 0);
   }
   const timer = setTimeout(() => stopTurn?.(), timing.duration);
-  stopTurn = () => { clearTimeout(timer); layers.forEach((l) => l.remove()); stopTurn = null; };
+  stopTurn = () => { clearTimeout(timer); layers.forEach((l) => { l.querySelectorAll("canvas").forEach((c) => { c.width = c.height = 0; }); l.remove(); }); stopTurn = null; };
 }
 
 /** Swipes left and right on `el`. `ignore` can say no, for example while text is selected. */
-export function onSwipe(el, turn, ignore = () => false) {
+function onSwipe(el, turn, ignore = () => false) {
   let from = null;
   el.addEventListener("touchstart", (e) => { from = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null; }, { passive: true });
   el.addEventListener("touchcancel", () => { from = null; });
@@ -145,4 +171,26 @@ export function onSwipe(el, turn, ignore = () => false) {
     const dx = p.clientX - s.x, dy = p.clientY - s.y;
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - s.t < 900) turn(dx < 0 ? 1 : -1);
   }, { passive: true });
+}
+
+/** Swipes, the mouse wheel and the arrow keys turn pages. Returns a function that stops it. */
+export function pageControls(stage, turn, { onAct = () => {}, swipe = () => true, wheel = () => true } = {}) {
+  onSwipe(stage, turn, () => !swipe() || (window.visualViewport?.scale || 1) > 1.05);
+  let last = 0;
+  stage.addEventListener("wheel", (e) => {
+    const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (e.ctrlKey || Math.abs(d) < 8) return;
+    onAct();
+    if (wheel() && Date.now() - last > 350) { last = Date.now(); turn(d > 0 ? 1 : -1); }
+  }, { passive: true });
+  const onKey = (e) => {
+    onAct();
+    if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.("input, select, textarea, #sheet")) return;
+    if (e.key === "ArrowRight" || e.key === "PageDown") turn(1);
+    else if (e.key === "ArrowLeft" || e.key === "PageUp") turn(-1);
+    else return;
+    e.preventDefault();
+  };
+  window.addEventListener("keydown", onKey);
+  return () => window.removeEventListener("keydown", onKey);
 }
