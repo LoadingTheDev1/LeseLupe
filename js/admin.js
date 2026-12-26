@@ -18,7 +18,7 @@ export async function renderAdmin(ui) {
     if (!online.BOOKS_URL) return wrap.replaceChildren(h("h1", {}, "Admin"), h("p", {}, "The book server isn't connected yet."));
     if (!online.loggedIn()) return loginForm();
     wrap.replaceChildren(h("h1", {}, "Admin"), h("p", { class: "fine" }, "Loading…"));
-    try { await online.refreshBooks(true); list(await online.knownBooks(), await online.permissions()); } catch (e) {
+    try { await online.refreshBooks(true); const info = await online.adminInfo(); list(await online.knownBooks(), info.permissions, info.translations); } catch (e) {
       if (e.code === "login") return loginForm();
       wrap.replaceChildren(h("h1", {}, "Admin"), h("p", { class: "error" }, e.message), h("button", { class: "btn", onclick: draw }, "Try again"));
     }
@@ -35,7 +35,7 @@ export async function renderAdmin(ui) {
   }
 
   // Every book of one grade: the school list first, then other books the admin added to it.
-  function list(books, allowed) {
+  function list(books, allowed, tr) {
     const schoolBook = (id) => catalog.books.find((c) => c.id === id), gradeOf = (b) => schoolBook(b.catalogId)?.grade || b.grade;
     const line = (title, author, lang, state, buttons) => h("li", { class: "admin-row" }, h("div", {}, h("strong", { lang }, title), h("p", { class: "fine" }, author), state), h("div", { class: "row-actions" }, buttons));
     const onlineRow = (b) => line(b.title, b.author, b.lang, [h("p", { class: "admin-on" }, `Online for everyone, ${b.pages ? b.pages + " original pages" : b.words.toLocaleString("en") + " words"}`), h("p", { class: "fine" }, "Permission: " + (allowed[b.id] || "not noted"))],
@@ -53,7 +53,9 @@ export async function renderAdmin(ui) {
     };
     show();
     wrap.replaceChildren(h("div", { class: "head-row" }, h("div", {}, h("h1", {}, "Admin"), h("p", { class: "fine" }, "Files you add here are public: anyone who opens Leselupe can read them. The number shows how many are online.")),
-      h("button", { class: "btn", onclick: () => { online.logout(); loginForm(); } }, "Log out")), tabs, body);
+      h("button", { class: "btn", onclick: () => { online.logout(); loginForm(); } }, "Log out")), tabs, body,
+      tr ? h("section", { class: "card pad" }, h("h2", { class: "shelf-title" }, "Turkish translations"), h("p", {}, `${tr.today.toLocaleString("en")} of ${tr.perDay.toLocaleString("en")} new sentences used today`),
+        h("div", { class: "bar" }, h("span", { style: { width: Math.min(100, (100 * tr.today) / tr.perDay) + "%" } })), h("p", { class: "fine" }, `${tr.saved.toLocaleString("en")} sentences are saved and don't count again. The day starts at 03:00 Turkish time.`)) : "");
   }
 
   function choose({ old, school }) {

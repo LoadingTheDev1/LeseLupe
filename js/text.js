@@ -125,3 +125,6 @@ export function sentenceInBlocks(blocks, i, offset) {
   }
   return { ...s, full, front };
 }
+
+/** Finished translations are found by this form of a sentence. */
+export const sentenceKey = (s) => s.normalize("NFC").replace(/^[\s–—-]+/, "").replace(/\s+/g, " ").trim();

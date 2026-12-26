@@ -74,13 +74,27 @@ export async function fetchBook(id, onProgress = () => {}) {
   return { blocks, version: r.version, pdf, pageCount: r.pages };
 }
 
+/** A sentence in Turkish from the server. Fails quickly, so the translator on the device can take over. */
+export async function translateOnline(text, from) {
+  let device = await db.kvGet("device").catch(() => null);
+  if (!device) { device = crypto.randomUUID(); await db.kvSet("device", device).catch(() => {}); } // only for the daily limit; not kept with the sentence
+  const stop = AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined;
+  const res = await fetch(BOOKS_URL + "/translate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, from, device }), signal: stop });
+  const data = await res.json();
+  if (!res.ok || !data.text?.trim()) throw Object.assign(new Error("The online translator isn't available right now."), { code: data.error || "server" });
+  return data.text;
+}
+
 const KEY = "leselupe-admin";
 const token = () => sessionStorage.getItem(KEY) || "";
 export const loggedIn = () => Number(token().split(".")[0]) > Date.now();
 export const logout = () => sessionStorage.removeItem(KEY);
 export async function login(password) { sessionStorage.setItem(KEY, (await call("POST", "/login", { password })).token); }
 async function asAdmin(...args) { try { return await call(...args, token()); } catch (e) { if (e.code === "login") logout(); throw e; } }
-export const permissions = async () => Object.fromEntries((await asAdmin("GET", "/admin", null)).permissions.map((p) => [p.id, p.permission]));
+export async function adminInfo() {
+  const a = await asAdmin("GET", "/admin", null);
+  return { permissions: Object.fromEntries(a.permissions.map((p) => [p.id, p.permission])), translations: a.translations };
+}
 export const publish = (book) => asAdmin("POST", "/book", book);
 export const takeOffline = (id) => asAdmin("DELETE", "/book/" + id, null);
 /** Sends a PDF in pieces. They only become visible once publish() names the file. */

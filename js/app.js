@@ -3,7 +3,7 @@ import { importFile, buildSections, finalizeBook } from "./importers.js";
 import { showPages, openPdf } from "./pages.js";
 import { joinPages } from "./pagetext.js";
 import { WORD_RE, wordAt, sentenceInBlocks, countWords } from "./text.js";
-import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload } from "./translate.js";
+import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, NeedsConsent, readyTranslation, cloudFits } from "./translate.js";
 import * as engine from "./engine.js";
 import { lookup, toTurkish, englishStems } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
@@ -116,6 +116,7 @@ async function requestPersist() {
 let settings = {
   target: "tr", // Turkish by default; English can be picked in Settings or in the reader
   targetChosen: false, // true once the reader picks a language
+  cloud: undefined, // may sentences go to the Leselupe server for a better Turkish translation? Asked the first time
   online: undefined, // MyMemory; decided in loadSettings, off by default
   shelf: "",
   theme: "system",
@@ -157,7 +158,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v16"; // the same as VERSION in sw.js
+const APP = "leselupe-v17"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, "Made by ", h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -978,7 +979,7 @@ function errorText(e) {
   return e.message || "Couldn't translate this right now.";
 }
 function engineNote(engine) {
-  return engine === "device" ? "Translated on your device" : engine === "online" ? "Translated online by MyMemory" : "";
+  return engine === "device" ? "Translated on your device" : engine === "online" ? "Translated online by MyMemory" : engine === "ai" || engine === "book" ? "Translated by AI, can contain mistakes" : "";
 }
 
 function sheetFrame(titleNode, onSpeak) {
@@ -1097,7 +1098,11 @@ async function openWord(typed, sentence, rect, at = null, choice = null) {
   if (src !== tgt) {
     const show = () => translateInto(ctxTr, sentence, src, tgt, token, (r) => { entry.sentenceTr = r.text; addNote(engineNote(r.engine)); }, () => placeSheet(rect));
     ctxTr.append(h("button", { class: "btn small ctx-btn", onclick: show }, "Translate sentence"));
-    if (settings.sentenceToo) engine.missingMB(src, tgt).then((mb) => { if (mb === 0 && token === lookupToken && !ctxTr.run) show(); }).catch(() => {});
+    // Shown right away if it costs nothing: finished translations, or the translator on the device where no better one exists.
+    if (settings.sentenceToo) (async () => {
+      const free = await readyTranslation(sentence, src, tgt, bookTranslations()) || (!cloudFits(src, tgt) || settings.cloud === false) && await engine.missingMB(src, tgt) === 0;
+      if (free && token === lookupToken && !ctxTr.run) show();
+    })().catch(() => {});
   }
 
   const offline = ["de", "en", "tr"].includes(src);
@@ -1154,7 +1159,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null) {
   if (!entry.tr && src !== tgt) {
     const base = found?.lemma || word;
     let r = null, err = null;
-    try { r = await translate(base, src, tgt, settings); } catch (e) { err = e; }
+    try { r = await translate(base, src, tgt, settings, { local: true }); } catch (e) { err = e; }
     if (token !== lookupToken) return;
     if (r) { entry.tr = r.text; guessed = true; mainEl.append(h("p", { class: "main-tr", lang: tgt }, r.text)); addNote(engineNote(r.engine)); }
     else if (defs.length) entry.tr = defs[0];
@@ -1175,6 +1180,9 @@ async function openWord(typed, sentence, rect, at = null, choice = null) {
   placeSheet(rect);
 }
 
+/** Finished translations that come with the open book. */
+const bookTranslations = () => (R?.book.source === "school" && schoolBook(R.book.catalogId)?.translations) || null;
+
 /** Puts a translation into `box`, or offers the download that makes it possible. */
 async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts = {}) {
   const run = box.run = (box.run || 0) + 1, old = () => token !== lookupToken || run !== box.run;
@@ -1194,14 +1202,18 @@ async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts 
     onLayout();
   }
   try {
-    const r = await translate(text, src, tgt, settings, opts);
+    const r = await translate(text, src, tgt, settings, { ...opts, file: bookTranslations() });
     if (old()) return;
     box.replaceChildren(h("p", { lang: tgt }, r.text));
-    if (r.uncertain) box.append(h("p", { class: "unsure" }, "Translated through English, so details can be wrong"));
+    if (r.uncertain) box.append(h("p", { class: "unsure" }, cloudFits(src, tgt) && settings.cloud ? "Less exact: the better translator can't be reached right now" : "Translated through English, so details can be wrong"));
     onDone(r);
   } catch (e) {
     if (old()) return;
-    if (e instanceof NeedsDownload) {
+    if (e instanceof NeedsConsent) {
+      const answer = (yes) => () => { settings.cloud = yes; saveSettings(); again({})(); };
+      box.replaceChildren(h("p", { class: "fine" }, "For a good Turkish translation, the sentence you tap is sent to Leselupe's server at Cloudflare, translated by AI and saved there for everyone. Your name and your books are not sent. You can change this in Settings."),
+        h("div", { class: "row-actions" }, h("button", { class: "btn small primary", onclick: answer(true) }, "OK, translate"), h("button", { class: "btn small", onclick: answer(false) }, "Only on my device (less exact)")));
+    } else if (e instanceof NeedsDownload) {
       if (!navigator.connection?.saveData) return again({ download: true, mb: e.mb })();
       box.replaceChildren(h("p", { class: "fine" }, `Sentences are translated on your device after one download of about ${e.mb} MB. Use Wi-Fi if you can.`),
         h("div", { class: "row-actions" }, h("button", { class: "btn small primary", onclick: again({ download: true, mb: e.mb }) }, "Download"), online()),
@@ -1850,6 +1862,8 @@ async function renderSettings() {
   const email = h("input", { type: "email", placeholder: "you@example.com", value: settings.email, autocomplete: "email" });
   email.addEventListener("change", () => { settings.email = email.value.trim(); saveSettings(); toast(settings.email ? "Email saved on this device" : "Email removed"); });
   const online = h("fieldset", { class: "card pad" }, h("legend", {}, "Online translation"),
+    check("Better Turkish translations by AI", !!settings.cloud, (v) => { settings.cloud = v; saveSettings(); }),
+    h("p", { class: "fine" }, "Sentences you ask to translate are sent to Leselupe's server at Cloudflare and saved there for everyone, without your name. To count the daily limit, your device sends a random number. Your books are never sent. When this is off or you're offline, the translator on your device is used, which is less exact."),
     check("Use MyMemory when on-device translation isn't available", !!settings.online, (v) => { settings.online = v; saveSettings(); }),
     h("p", { class: "fine" }, "This sends the word or sentence to MyMemory, a free service with a daily limit. It's off unless you turn it on."),
     h("p", { class: "kv fine" }, h("span", {}, "Used today"), h("span", { class: "num" }, `${used.toLocaleString("en")} of about ${limit.toLocaleString("en")} characters`)),
@@ -1875,7 +1889,7 @@ async function renderSettings() {
       if (await dialog("Restore this backup?", h("p", {}, `It has ${n("books")} books and ${n("words")} saved words. Anything on this device with the same entry is replaced; the rest stays.`), [{ label: "Cancel" }, { label: "Restore", value: "yes", class: "primary" }]) !== "yes") return;
       for (const c of data.content || []) if (typeof c.pdf === "string") c.pdf = await (await fetch("data:application/pdf;base64," + c.pdf)).arrayBuffer();
       for (const s of STORES) if (data[s]) await db.putMany(s, data[s]);
-      if (data.settings && typeof data.settings === "object") { const { email: _, online: __, aiOk: ___, ...rest } = data.settings; settings = { ...settings, ...rest }; saveSettings(); }
+      if (data.settings && typeof data.settings === "object") { const { email: _, online: __, aiOk: ___, cloud: ____, ...rest } = data.settings; settings = { ...settings, ...rest }; saveSettings(); }
       toast("Backup restored");
       route();
     } catch (e) { toast(e.message, "error"); }
