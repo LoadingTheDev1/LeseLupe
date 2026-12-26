@@ -29,6 +29,12 @@ function start() {
     await call('initialize', { cacheSize: 0 });
   })().catch(e => { reset(e); throw e; });
 }
+/** Progress of the running download, shared by everything that waits for it. */
+let got = 0, goal = 0, busy = 0;
+const listeners = new Set();
+const tell = () => { for (const fn of listeners) fn(got / 1e6, goal); };
+/** Calls fn(megabytes so far, megabytes in total) while translation files are downloading. Returns a function that stops it. */
+export function onDownload(fn) { listeners.add(fn); if (goal) fn(got / 1e6, goal); return () => listeners.delete(fn); }
 async function getFile(url) {
   // caches is missing on plain http (local testing), so it is optional.
   const cache = self.caches ? await caches.open(CACHE) : null;
@@ -36,7 +42,11 @@ async function getFile(url) {
   if (!res) {
     res = await fetch(url);
     if (!res.ok) throw new Error(`Download failed (${res.status})`);
-    if (cache) await cache.put(url, res.clone()).catch(() => {});
+    const parts = [], reader = res.body.getReader();
+    for (let p; !(p = await reader.read()).done;) { parts.push(p.value); got += p.value.length; tell(); }
+    const blob = new Blob(parts);
+    if (cache) await cache.put(url, new Response(blob)).catch(() => {});
+    res = new Response(blob);
   }
   return new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
@@ -82,8 +92,11 @@ export async function prepare(from, to) {
   const r = route(from, to);
   if (!r) throw new Error(`No model for ${from} to ${to}`);
   if (!r.length) return;
-  await start();
-  for (const pair of r) await load(pair);
+  if (!busy++) { got = 0; goal = await missingMB(from, to).catch(() => 0) || 0; }
+  try {
+    await start();
+    for (const pair of r) await load(pair);
+  } finally { if (!--busy) goal = 0; }
   keepEngine().catch(() => {});
 }
 export async function translate(text, from, to) {

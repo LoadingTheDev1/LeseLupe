@@ -1176,26 +1176,37 @@ async function openWord(typed, sentence, rect, at = null, choice = null) {
 
 /** Puts a translation into `box`, or offers the download that makes it possible. */
 async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts = {}) {
-  box.textContent = "";
-  box.append(h("p", { class: "loading" }, opts.download ? "Downloading the translator, then translating…" : "Translating…"));
+  const run = box.run = (box.run || 0) + 1, old = () => token !== lookupToken || run !== box.run;
+  const again = (o) => () => translateInto(box, text, src, tgt, token, onDone, onLayout, o);
+  const online = () => h("button", { class: "btn small ghost", onclick: again({ online: true }) }, "Translate online once");
+  const line = h("p", { class: "loading" }, "Translating…");
+  box.replaceChildren(line);
+  let stop = null;
+  if (opts.download) { // only the first time: the files stay on the device
+    const bar = h("span");
+    line.textContent = "Getting the translator ready…";
+    stop = engine.onDownload((mb, all) => {
+      line.textContent = mb >= all * 0.97 ? "Almost ready…" : `Getting the translator ready: ${Math.floor(mb)} of ${all} MB`;
+      bar.style.width = Math.min(100, (100 * mb) / all) + "%";
+    });
+    box.append(h("div", { class: "bar thin" }, bar), h("p", { class: "fine" }, "Only the first time. After that, sentences are translated right away, also offline."), online(), h("p", { class: "fine" }, "Online sends this sentence to MyMemory."));
+    onLayout();
+  }
   try {
     const r = await translate(text, src, tgt, settings, opts);
-    if (token !== lookupToken) return;
-    box.textContent = "";
-    box.append(h("p", { lang: tgt }, r.text));
+    if (old()) return;
+    box.replaceChildren(h("p", { lang: tgt }, r.text));
     if (r.uncertain) box.append(h("p", { class: "unsure" }, "Translated through English, so details can be wrong"));
     onDone(r);
   } catch (e) {
-    if (token !== lookupToken) return;
-    box.textContent = "";
-    const again = (o) => () => translateInto(box, text, src, tgt, token, onDone, onLayout, o);
-    const online = h("button", { class: "btn small ghost", onclick: again({ online: true }) }, "Translate online once");
+    if (old()) return;
     if (e instanceof NeedsDownload) {
-      box.append(h("p", { class: "fine" }, `Sentences are translated on your device after one download of about ${e.mb} MB. Use Wi-Fi if you can.`),
-        h("div", { class: "row-actions" }, h("button", { class: "btn small primary", onclick: again({ download: true }) }, "Download"), online),
+      if (!navigator.connection?.saveData) return again({ download: true, mb: e.mb })();
+      box.replaceChildren(h("p", { class: "fine" }, `Sentences are translated on your device after one download of about ${e.mb} MB. Use Wi-Fi if you can.`),
+        h("div", { class: "row-actions" }, h("button", { class: "btn small primary", onclick: again({ download: true, mb: e.mb }) }, "Download"), online()),
         h("p", { class: "fine" }, "Online sends this sentence to MyMemory."));
-    } else box.append(h("p", { class: "err" }, errorText(e)), opts.online || !navigator.onLine ? null : online);
-  }
+    } else box.replaceChildren(h("p", { class: "err" }, errorText(e)), h("div", { class: "row-actions" }, h("button", { class: "btn small", onclick: again(opts) }, "Try again"), opts.online || !navigator.onLine ? null : online()));
+  } finally { stop?.(); }
   onLayout();
 }
 

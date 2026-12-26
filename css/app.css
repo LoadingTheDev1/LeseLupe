@@ -631,3 +631,7 @@ select.toc, select.toc[class], .save-row .list-sel.list-sel, .wmeta select { fon
 .zoom .fit { min-width: 62px; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
 .pages-nav { justify-content: space-between; }
 @media (max-width: 700px) { .pages-nav .bar { display: none; } }
+
+.main-tr .bar, .ctx-tr .bar { display: block; width: 100%; height: 6px; margin: 8px 0; flex: none; }
+.main-tr .bar span, .ctx-tr .bar span { display: block; height: 100%; }
+.main-tr .loading { font-size: 1rem; }
