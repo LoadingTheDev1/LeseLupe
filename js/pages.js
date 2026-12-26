@@ -27,7 +27,8 @@ export async function previews(bytes, numbers, width = 220) {
   } finally { doc.destroy(); }
 }
 
-export async function showPages(box, bytes, { onError = () => {} } = {}) {
+/** `onDrawn(i)` runs each time page i appears. */
+export async function showPages(box, bytes, { onError = () => {}, onDrawn = () => {} } = {}) {
   const doc = await openPdf(bytes), first = (await doc.getPage(1)).getViewport({ scale: 1 }), slots = [];
   let closed = false;
   for (let n = 1; n <= doc.numPages; n++) {
@@ -51,7 +52,7 @@ export async function showPages(box, bytes, { onError = () => {} } = {}) {
       await task.promise;
       if (!s.want || closed) { free(canvas); return; }
       if (s.canvas) free(s.canvas);
-      s.canvas = canvas; s.el.append(canvas);
+      s.canvas = canvas; s.el.prepend(canvas); onDrawn(s.n - 1);
       page.cleanup();
     } catch (e) {
       if (e?.name !== "RenderingCancelledException" && !closed) { console.error(e); s.el.textContent = "This page can't be shown."; onError(e); }
@@ -78,6 +79,12 @@ export async function showPages(box, bytes, { onError = () => {} } = {}) {
   resized.observe(box);
   return {
     count: doc.numPages, slots,
+    /** The words on page i and where they are; read once per page. */
+    words(i) {
+      const s = slots[i];
+      if (!s) return Promise.resolve(null);
+      return (s.words ??= (async () => { const [pdfjs, { readPage }] = await Promise.all([import("../vendor/pdf.min.mjs"), import("./pagetext.js")]); return readPage(await doc.getPage(i + 1), pdfjs); })());
+    },
     close() { closed = true; clearTimeout(timer); seen.disconnect(); resized.disconnect(); for (const s of slots) { s.task?.cancel(); if (s.canvas) free(s.canvas); } doc.destroy(); },
   };
 }

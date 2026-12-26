@@ -1,6 +1,7 @@
 import * as db from "./db.js";
 import { importFile, buildSections, finalizeBook, asPages } from "./importers.js";
-import { showPages } from "./pages.js";
+import { showPages, openPdf } from "./pages.js";
+import { joinPages } from "./pagetext.js";
 import { WORD_RE, wordAt, sentenceAt, countWords } from "./text.js";
 import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload } from "./translate.js";
 import * as engine from "./engine.js";
@@ -481,6 +482,52 @@ async function bookOptions(b) {
 // ---------------------------------------------------------------- reader
 let R = null;
 
+/** The two buttons that decide what a tap does, for text and for real pages. */
+function tapButtons() {
+  const targetBtn = h("button", { class: "btn small", title: "Switch the translation language" });
+  const drawTarget = () => { targetBtn.textContent = "→ " + settings.target.toUpperCase(); targetBtn.setAttribute("aria-label", `Translate into ${LANG_NAMES[settings.target]}. Tap to switch.`); };
+  targetBtn.addEventListener("click", () => { chooseTarget(settings.target === "tr" ? "en" : "tr"); drawTarget(); closeSheet(); toast(`Translating into ${LANG_NAMES[settings.target]}`); });
+  drawTarget();
+  const modeBtn = h("button", { class: "btn small mode", "aria-pressed": settings.tapMode === "sentence" ? "true" : "false", title: "Switch between tapping words and tapping sentences" }, settings.tapMode === "sentence" ? "Sentence" : "Word");
+  modeBtn.addEventListener("click", () => {
+    settings.tapMode = settings.tapMode === "sentence" ? "word" : "sentence";
+    saveSettings();
+    modeBtn.textContent = settings.tapMode === "sentence" ? "Sentence" : "Word";
+    modeBtn.setAttribute("aria-pressed", settings.tapMode === "sentence" ? "true" : "false");
+    toast(settings.tapMode === "sentence" ? "Tap a sentence to translate it" : "Tap a word to look it up");
+  });
+  return [targetBtn, modeBtn];
+}
+/** Trial: a school book that can be read as text or as its real pages. */
+function viewButton(book) {
+  const trial = book.source === "school" && schoolBook(book.catalogId)?.pages;
+  if (!trial) return null;
+  return h("button", { class: "btn small view", title: book.pages ? "Read as text" : "Read on the real pages", onclick: () => switchView(book, trial) }, book.pages ? "Text" : "Pages");
+}
+async function switchView(book, trial) {
+  const content = await db.get("content", book.id), percent = book.progress?.percent || 0;
+  if (!book.pages && !content.pdf) {
+    busy("Loading the pages…");
+    try { const res = await fetch(trial.file); if (!res.ok) throw new Error(); content.pdf = await res.arrayBuffer(); await db.put("content", content); }
+    catch (e) { toast("The pages couldn't be loaded. Check your connection and try again.", "error"); return; } finally { busy(null); }
+  }
+  // the same place, measured in words
+  let block, count = 0;
+  if (book.pages) {
+    const total = content.blocks.reduce((n, b) => n + countWords(b.s), 0);
+    let seen = 0; block = content.blocks.findIndex((b) => (seen += countWords(b.s)) > (percent / 100) * total);
+    if (block < 0) block = content.blocks.length - 1;
+  } else {
+    try { const doc = await openPdf(content.pdf.slice(0)); count = doc.numPages; doc.destroy(); } catch (e) { delete content.pdf; await db.put("content", content); toast("The pages of this book can't be shown.", "error"); return; }
+    block = Math.min(count - 1, Math.round((percent / 100) * count));
+  }
+  const pages = book.pages ? 0 : count;
+  await flushProgress();
+  await db.put("books", Object.assign(book, { pages, blockCount: pages || content.blocks.length, progress: { ...book.progress, block } }));
+  if (R) R.dirty = false;
+  route();
+}
+
 async function renderReader(id) {
   const book = await db.get("books", id);
   const content = book && (await db.get("content", id));
@@ -491,7 +538,11 @@ async function renderReader(id) {
   if (!book || !content) { toast("That book isn't in your library anymore."); location.hash = "#/library"; return; }
   book.lastOpenedAt = Date.now();
   db.put("books", book);
-  if (book.pages && content.pdf) return renderPages(book, content.pdf);
+  if (book.pages && !content.pdf && content.blocks.length) { // the pages are gone, the text is still here
+    const count = content.blocks.length;
+    Object.assign(book, { progress: samePlace(book, count), blockCount: count, pages: 0 });
+  }
+  if (book.pages && content.pdf) return renderPages(book, content.pdf, book.lang !== "tr" && content.blocks.length > 0);
   const translate = book.lang !== "tr"; // Turkish books are only for reading
   const blocks = content.blocks;
   const before = new Array(blocks.length + 1);
@@ -503,23 +554,11 @@ async function renderReader(id) {
 
   const tocSel = h("select", { class: "toc", "aria-label": "Chapter" }, sections.map((s, i) => h("option", { value: String(i) }, s.title)));
   tocSel.addEventListener("change", () => showSection(+tocSel.value, null));
-  const modeBtn = h("button", { class: "btn small mode", "aria-pressed": settings.tapMode === "sentence" ? "true" : "false", title: "Switch between tapping words and tapping sentences" }, settings.tapMode === "sentence" ? "Sentence" : "Word");
-  modeBtn.addEventListener("click", () => {
-    settings.tapMode = settings.tapMode === "sentence" ? "word" : "sentence";
-    saveSettings();
-    modeBtn.textContent = settings.tapMode === "sentence" ? "Sentence" : "Word";
-    modeBtn.setAttribute("aria-pressed", settings.tapMode === "sentence" ? "true" : "false");
-    toast(settings.tapMode === "sentence" ? "Tap a sentence to translate it" : "Tap a word to look it up");
-  });
   const typeBtn = h("button", { class: "icon-btn", "aria-label": "Theme and text size", html: I.type });
   const typePanel = h("div", { class: "type-panel card", hidden: true }, themePicker(), sizeSlider(),
     h("label", { class: "field" }, h("span", {}, "Line spacing"),
       h("input", { type: "range", min: 1.4, max: 2.1, step: 0.05, value: String(settings.lineHeight), oninput: (e) => { settings.lineHeight = +e.target.value; saveSettings(); } })));
   typeBtn.addEventListener("click", () => { typePanel.hidden = !typePanel.hidden; });
-  const targetBtn = h("button", { class: "btn small", title: "Switch the translation language" });
-  const drawTarget = () => { targetBtn.textContent = "→ " + settings.target.toUpperCase(); targetBtn.setAttribute("aria-label", `Translate into ${LANG_NAMES[settings.target]}. Tap to switch.`); };
-  targetBtn.addEventListener("click", () => { chooseTarget(settings.target === "tr" ? "en" : "tr"); drawTarget(); closeSheet(); toast(`Translating into ${LANG_NAMES[settings.target]}`); });
-  drawTarget();
   const wordsLink = schoolBook(book.catalogId)?.words ? h("a", { class: "icon-btn", href: "#/class/" + book.catalogId, "aria-label": "Class words for this book", html: I.toc }) : null;
 
   const pctEl = h("span", { class: "pct" }, "0%");
@@ -533,7 +572,7 @@ async function renderReader(id) {
     h("header", { class: "rbar" },
       h("a", { class: "icon-btn", href: book.source === "text" ? "#/texts" : "#/library", "aria-label": book.source === "text" ? "Back to texts" : "Back to library", html: I.back }),
       h("div", { class: "rtitle" }, h("strong", {}, book.title), tocSel),
-      translate ? [targetBtn, modeBtn] : null, wordsLink, typeBtn, pctEl),
+      translate ? tapButtons() : null, viewButton(book), wordsLink, typeBtn, pctEl),
     typePanel,
     article,
     h("nav", { class: "secnav", "aria-label": "Chapters" }, prevBtn, h("div", { class: "bar thin" }, barFill), nextBtn),
@@ -594,16 +633,16 @@ function readingClock() {
   return () => { clearInterval(timer); document.removeEventListener("visibilitychange", onHide); };
 }
 
-/** The reader for books shown as their real PDF pages, without translation. */
-async function renderPages(book, pdf) {
+/** The reader for books shown as their real PDF pages. With `tap`, words on the page can be looked up. */
+async function renderPages(book, pdf, tap = false) {
   const count = book.pages, here = location.hash;
-  let at = Math.min(count - 1, book.progress?.block || 0), pages = null, queued = false, over = false;
+  let tapCount = 0, at = Math.min(count - 1, book.progress?.block || 0), pages = null, queued = false, over = false;
   R = { book, pendingSecs: 0, lastActivity: Date.now() };
   const pageSel = h("select", { class: "toc", "aria-label": "Page" }, Array.from({ length: count }, (_, i) => h("option", { value: String(i) }, `Page ${i + 1} of ${count}`)));
   const pctEl = h("span", { class: "pct" }, "0%"), barFill = h("span"), box = h("div", { class: "pdf-pages", lang: book.lang }), loading = h("p", { class: "loading pdf-loading" }, "Opening the pages");
   const prevBtn = h("button", { class: "btn small", onclick: () => jump(at - 1) }, icon("prev"), "Previous"), nextBtn = h("button", { class: "btn small", onclick: () => jump(at + 1) }, "Next", icon("next"));
   view.append(h("div", { class: "reader" },
-    h("header", { class: "rbar" }, h("a", { class: "icon-btn", href: "#/library", "aria-label": "Back to library", html: I.back }), h("div", { class: "rtitle" }, h("strong", {}, book.title), pageSel), pctEl),
+    h("header", { class: "rbar" }, h("a", { class: "icon-btn", href: "#/library", "aria-label": "Back to library", html: I.back }), h("div", { class: "rtitle" }, h("strong", {}, book.title), pageSel), tap ? tapButtons() : null, viewButton(book), pctEl),
     loading, box, h("nav", { class: "secnav", "aria-label": "Pages" }, prevBtn, h("div", { class: "bar thin" }, barFill), nextBtn)));
   const jump = (i) => { const s = pages?.slots[i]; if (s) window.scrollTo(0, s.el.getBoundingClientRect().top + window.scrollY - topOffset() - 8); };
   const mark = () => {
@@ -619,6 +658,34 @@ async function renderPages(book, pdf) {
   };
   const onAct = () => { if (R) R.lastActivity = Date.now(); };
   const onScroll = () => { onAct(); if (!queued) { queued = true; requestAnimationFrame(mark); } };
+  const put = (el, boxes, cls) => boxes.map((b) => { const m = h("span", { class: "pdf-mark " + cls, style: { left: b.left * 100 + "%", top: b.top * 100 + "%", width: (b.right - b.left) * 100 + "%", height: (b.bottom - b.top) * 100 + "%" } }); el.append(m); return m; });
+  // Words saved from any book get a dotted line, as in the text view.
+  const underline = async (i) => {
+    const words = await pages.words(i), s = pages.slots[i], keys = await savedKeys();
+    if (over || !s.canvas) return;
+    s.el.querySelectorAll(".pdf-mark.saved").forEach((m) => m.remove());
+    put(s.el, words.find((w) => keys.has(w.toLowerCase())), "saved");
+  };
+  if (tap) {
+    R.markSaved = () => pages?.slots.forEach((s, i) => { if (s.canvas) underline(i).catch(console.error); });
+    box.addEventListener("click", async (e) => {
+      const el = e.target.closest(".pdf-page");
+      if (!el || !pages) { closeSheet(); return; }
+      const r = el.getBoundingClientRect(), i = +el.dataset.i, tapped = ++tapCount;
+      const found = (await pages.words(i)).hit((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+      if (over || tapped !== tapCount) return;
+      const whole = settings.tapMode === "sentence";
+      if (!found || (!whole && !found.word)) { closeSheet(); return; }
+      const [before, after] = await Promise.all([found.first ? pages.words(i - 1) : null, found.last ? pages.words(i + 1) : null]);
+      if (over || tapped !== tapCount) return;
+      const { sentence, at: start } = joinPages(found, before?.body, after?.body);
+      let marks = [];
+      // behaves like a text range for the popup
+      const range = { paint() { marks = put(el, whole ? found.sentenceBoxes : found.wordBoxes, "active"); }, getBoundingClientRect: () => { const a = marks.map((m) => m.getBoundingClientRect()), left = Math.min(...a.map((x) => x.left)), top = Math.min(...a.map((x) => x.top)), right = Math.max(...a.map((x) => x.right)), bottom = Math.max(...a.map((x) => x.bottom)); return { left, top, right, bottom, width: right - left, height: bottom - top }; } };
+      highlightRange(range);
+      if (whole) openSentence(sentence, range); else openWord(found.word, sentence, range.getBoundingClientRect(), start);
+    });
+  }
   // Turning the iPad changes the height of every page, so go back to the same one.
   let width = window.innerWidth;
   const onResize = () => { if (window.innerWidth === width) return; width = window.innerWidth; const keep = at; requestAnimationFrame(() => jump(keep)); };
@@ -638,9 +705,9 @@ async function renderPages(book, pdf) {
     R = null;
   };
   try {
-    const shown = await showPages(box, pdf);
+    const shown = await showPages(box, pdf, tap ? { onDrawn: (i) => underline(i).catch(console.error) } : {});
     if (over) return shown.close();
-    pages = shown; loading.remove(); jump(at); mark();
+    pages = shown; if (tap) box.classList.add("tap"); loading.remove(); jump(at); mark();
   } catch (e) {
     if (over || location.hash !== here) return;
     console.error(e); loading.className = "error pdf-loading"; loading.textContent = "The pages of this PDF can't be shown.";
@@ -734,10 +801,15 @@ async function flushProgress() {
   }
 }
 
+async function savedKeys() {
+  const lang = R?.book.lang;
+  return new Set((await db.getAll("words")).filter((w) => w.lang === lang && !/\s/.test(w.key)).map((w) => w.key));
+}
 async function paintSaved() {
-  if (!HL || !R || R.book.lang === "tr") return;
-  const words = await db.getAll("words");
-  const keys = new Set(words.filter((w) => w.lang === R.book.lang && !/\s/.test(w.key)).map((w) => w.key));
+  if (R?.markSaved) return R.markSaved();
+  if (!HL || !R?.els || R.book.lang === "tr") return;
+  const keys = await savedKeys();
+  if (!R?.els) return;
   const ranges = [];
   if (keys.size) {
     for (const el of R.els.article.querySelectorAll("[data-i]")) {
@@ -762,6 +834,7 @@ async function paintSaved() {
 let activeMark = null;
 function highlightRange(range) {
   clearHighlight();
+  if (range.paint) { range.paint(); return; } // a place on a real page
   if (HL) CSS.highlights.set("lu-active", new Highlight(range));
   else {
     const m = h("mark", { class: "lu-active" });
@@ -769,6 +842,7 @@ function highlightRange(range) {
   }
 }
 function clearHighlight() {
+  document.querySelectorAll(".pdf-mark.active").forEach((m) => m.remove());
   if (HL) { CSS.highlights.delete("lu-active"); return; }
   if (activeMark && activeMark.parentNode) {
     const p = activeMark.parentNode;
@@ -1106,7 +1180,7 @@ async function openText(text, range, label) {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.hidden) closeSheet(); });
 document.addEventListener("pointerdown", (e) => {
   if (sheet.hidden) return;
-  if (sheet.contains(e.target) || (e.target.closest && e.target.closest("#page, .sel-btn"))) return;
+  if (sheet.contains(e.target) || (e.target.closest && e.target.closest("#page, .sel-btn, .pdf-pages.tap"))) return;
   closeSheet();
 });
 window.addEventListener("resize", () => { if (!sheet.hidden) sheet.classList.toggle("bottom", window.matchMedia("(max-width: 700px)").matches); });

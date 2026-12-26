@@ -238,7 +238,7 @@
    "isbn": [
     "9783140222808"
    ],
-   "bundled": "books/emilia-galotti.json",
+   "bundled": "books/emilia-galotti.json", "pages": {"file": "books/emilia-galotti.pdf"},
    "words": true
   },
   {

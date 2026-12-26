@@ -1,5 +1,6 @@
 # Never commit school books or test files
 *.pdf
+!books/emilia-galotti.pdf
 *.epub
 fixtures/
 .claude/

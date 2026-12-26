@@ -98,7 +98,7 @@ The admin's device turns the PDF into text, and that text goes to the server. Tu
 5. Only for a database made before 27 December 2026: `npx wrangler@4.60.0 d1 execute leselupe-books --remote --file upgrade-pages.sql`, once.
 6. Put the address of the server into `BOOKS_URL` in `js/online.js`.
 
-Books that students import themselves are never uploaded.
+Books that students import themselves are never uploaded. (Trial: *Emilia Galotti* can also be read on real pages with tappable words, `js/pagetext.js`. It is switched on by `pages` in `data/catalog.json`; the PDF was typeset for this app from the public-domain text.)
 
 ## Ideas for version 2
 
