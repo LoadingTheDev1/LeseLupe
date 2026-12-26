@@ -103,7 +103,7 @@ The admin's device turns the PDF into text, and that text goes to the server. PD
 5. Only for a database made before 27 December 2026: `npx wrangler@4.60.0 d1 execute leselupe-books --remote --file upgrade-pages.sql`, once.
 6. Put the address of the server into `BOOKS_URL` in `js/online.js`.
 
-Books that students import themselves are never uploaded. PDFs open on their real pages, where German and English words can be tapped (`js/pages.js`, `js/pagetext.js`), with a button to switch to the text. The built-in *Emilia Galotti* gets its pages from `pages` in `data/catalog.json`; that PDF was typeset for this app from the public-domain text.
+Books that students import themselves are never uploaded. PDFs open on their real pages, where German and English words can be tapped (`js/pages.js`, `js/pagetext.js`), with a button to switch to the text. Text books (EPUB, TXT, text view) are laid out in pages that flip by swiping, tapping beside the text or the arrow keys (`js/flip.js`). The built-in *Emilia Galotti* gets its pages from `pages` in `data/catalog.json`; that PDF was typeset for this app from the public-domain text.
 
 ## Ideas for version 2
 

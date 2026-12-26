@@ -8,6 +8,7 @@ import * as engine from "./engine.js";
 import { lookup, toTurkish, englishStems } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
 import { textWords } from "./textwords.js";
+import { makePages, onSwipe } from "./flip.js";
 import { BOOKS_URL, knownBooks, refreshBooks, fetchBook } from "./online.js";
 import { renderAdmin } from "./admin.js";
 import { GAMES, play } from "./games.js";
@@ -159,7 +160,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v24"; // the same as VERSION in sw.js
+const APP = "leselupe-v25"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, "Made by ", h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -579,38 +580,72 @@ async function renderReader(id) {
   const wordsLink = schoolBook(book.catalogId)?.words ? h("a", { class: "icon-btn", href: "#/class/" + book.catalogId, "aria-label": "Class words for this book", html: I.toc }) : null;
 
   const pctEl = h("span", { class: "pct" }, "0%");
-  const article = h("article", { class: "page", lang: book.lang, id: "page" });
+  // One page at a time: `flow` holds the chapter, `article` is the sheet of paper around it.
+  const flow = h("div", { class: "flow" }), leafNo = h("div", { class: "leaf-no" });
+  const article = h("article", { class: "page", lang: book.lang, id: "page" }, flow, leafNo), stage = h("div", { class: "stage" }, article);
   const barFill = h("span");
-  const prevBtn = h("button", { class: "btn small", onclick: () => go(-1) }, icon("prev"), "Previous");
-  const nextBtn = h("button", { class: "btn small", onclick: () => go(1) }, "Next", icon("next"));
+  const prevBtn = h("button", { class: "btn small", onclick: () => flip(-1) }, icon("prev"), "Previous");
+  const nextBtn = h("button", { class: "btn small", onclick: () => flip(1) }, "Next", icon("next"));
   const selBtn = h("button", { class: "btn primary sel-btn", hidden: true }, "Translate selection");
 
-  view.append(h("div", { class: "reader" },
+  view.append(h("div", { class: "reader flip" },
     h("header", { class: "rbar" },
       h("a", { class: "icon-btn", href: book.source === "text" ? "#/texts" : "#/library", "aria-label": book.source === "text" ? "Back to texts" : "Back to library", html: I.back }),
       h("div", { class: "rtitle" }, h("strong", {}, book.title), tocSel),
       translate ? tapButtons() : null, viewButton(book, content), wordsLink, typeBtn, pctEl),
     typePanel,
-    article,
-    h("nav", { class: "secnav", "aria-label": "Chapters" }, prevBtn, h("div", { class: "bar thin" }, barFill), nextBtn),
+    stage,
+    h("nav", { class: "secnav", "aria-label": "Pages" }, prevBtn, h("div", { class: "bar thin" }, barFill), nextBtn),
     selBtn));
-  R.els = { tocSel, article, pctEl, barFill, prevBtn, nextBtn, selBtn };
-
-  function go(d) {
-    const n = R.sec + d;
-    if (n >= 0 && n < sections.length) showSection(n, null);
-  }
+  R.els = { tocSel, article, flow, leafNo, pctEl, barFill, prevBtn, nextBtn, selBtn };
+  R.pager = makePages(flow);
 
   // start where the reader left off
   const startBlock = book.progress?.block || 0;
   let startSec = sections.findIndex((s) => startBlock >= s.start && startBlock < s.end);
   if (startSec < 0) startSec = 0;
-  showSection(startSec, startBlock);
+  const within = book.progress?.within;
+  showSection(startSec, startBlock > sections[startSec].start || within?.off ? { i: Math.max(startBlock, sections[startSec].start), off: within?.block === startBlock ? within.off : 0 } : null);
 
   // interactions
-  article.addEventListener("click", (e) => { typePanel.hidden = true; if (translate) onTextClick(e); });
-  const onScroll = () => { R.lastActivity = Date.now(); scheduleProgress(); };
-  const onAct = () => { R.lastActivity = Date.now(); };
+  const onAct = () => { if (R) R.lastActivity = Date.now(); };
+  const selecting = () => { const sel = getSelection(); return !!sel && !sel.isCollapsed && sel.toString().trim().length > 1; };
+  // A tap on the text looks up a word. A tap beside it flips the page, or closes what is open.
+  let busy = false;
+  stage.addEventListener("pointerdown", () => { busy = !sheet.hidden || !typePanel.hidden || selecting(); });
+  stage.addEventListener("click", (e) => {
+    typePanel.hidden = true;
+    if (flow.contains(e.target)) { if (translate) onTextClick(e); return; }
+    if (busy) { closeSheet(); return; }
+    const r = flow.getBoundingClientRect();
+    if (e.clientX < r.left) flip(-1); else if (e.clientX > r.right) flip(1);
+  });
+  onSwipe(stage, (d) => { typePanel.hidden = true; flip(d); }, () => selecting() || (window.visualViewport?.scale || 1) > 1.05);
+  let wheelAt = 0;
+  stage.addEventListener("wheel", (e) => {
+    const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (e.ctrlKey || Math.abs(d) < 8) return;
+    onAct();
+    if (Date.now() - wheelAt > 350) { wheelAt = Date.now(); flip(d > 0 ? 1 : -1); }
+  }, { passive: true });
+  const onKey = (e) => {
+    onAct();
+    if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.("input, select, textarea, #sheet")) return;
+    if (e.key === "ArrowRight" || e.key === "PageDown") flip(1);
+    else if (e.key === "ArrowLeft" || e.key === "PageUp") flip(-1);
+    else return;
+    e.preventDefault();
+  };
+  flow.addEventListener("scroll", () => { if (R?.pager.settle()) { R.place = R.pager.place(); updateProgress(); } });
+  // The pages are made again when the screen, the text size or the font changes.
+  let again = 0;
+  const redo = () => { closeSheet(); cancelAnimationFrame(again); again = requestAnimationFrame(relayout); };
+  const onFont = () => relayout(); // the word window can load a font too, so it stays open
+  let size = article.clientWidth + "x" + article.clientHeight;
+  const watch = new ResizeObserver(() => { const now = article.clientWidth + "x" + article.clientHeight; if (now !== size) { size = now; redo(); } });
+  watch.observe(article);
+  typePanel.addEventListener("input", redo);
+  document.fonts?.addEventListener?.("loadingdone", onFont);
   const onSel = () => {
     const sel = getSelection();
     const ok = translate && sel && !sel.isCollapsed && article.contains(sel.anchorNode) && sel.toString().trim().length > 1;
@@ -625,17 +660,17 @@ async function renderReader(id) {
     selBtn.hidden = true;
     openPhrase(text, range);
   });
-  window.addEventListener("scroll", onScroll, { passive: true });
   window.addEventListener("pointerdown", onAct);
-  window.addEventListener("keydown", onAct);
+  window.addEventListener("keydown", onKey);
   document.addEventListener("selectionchange", onSel);
   const stopClock = readingClock();
 
   cleanup = () => {
     stopClock();
-    window.removeEventListener("scroll", onScroll);
+    cancelAnimationFrame(again); watch.disconnect();
+    document.fonts?.removeEventListener?.("loadingdone", onFont);
     window.removeEventListener("pointerdown", onAct);
-    window.removeEventListener("keydown", onAct);
+    window.removeEventListener("keydown", onKey);
     document.removeEventListener("selectionchange", onSel);
     flushProgress();
     if (HL) { CSS.highlights.delete("lu-active"); CSS.highlights.delete("lu-saved"); }
@@ -763,35 +798,42 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
   }
 }
 
-function showSection(i, scrollToBlock) {
+/** Opens a chapter. `where` is a paragraph { i, off }, "end" for its last page, or null for its first. */
+function showSection(i, where = null, direction = 0) {
   const s = R.sections[i];
   R.sec = i;
   closeSheet();
-  const { article, tocSel, prevBtn, nextBtn } = R.els;
-  article.textContent = "";
+  const { flow, tocSel } = R.els;
+  flow.textContent = "";
   for (let k = s.start; k < s.end; k++) {
     const b = R.blocks[k];
-    article.append(h(b.h ? "h2" : "p", { dataset: { i: String(k) } }, b.s));
+    flow.append(h(b.h ? "h2" : "p", { dataset: { i: String(k) } }, b.s));
   }
-  if (i < R.sections.length - 1) {
-    article.append(h("div", { class: "endnav" },
-      h("button", { class: "btn primary", onclick: () => showSection(i + 1, null) }, `Next: ${R.sections[i + 1].title}`)));
-  } else {
-    article.append(h("div", { class: "endnav" }, h("p", { class: "fine" }, "End of the book.")));
-  }
+  if (i === R.sections.length - 1) flow.append(h("div", { class: "endnav" }, "End of the book."));
   tocSel.value = String(i);
-  prevBtn.disabled = i === 0;
-  nextBtn.disabled = i === R.sections.length - 1;
   paintSaved();
-  requestAnimationFrame(() => {
-    if (scrollToBlock != null && scrollToBlock > s.start) {
-      const el = article.querySelector(`[data-i="${scrollToBlock}"]`);
-      if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - topOffset() - 8);
-    } else {
-      window.scrollTo(0, 0);
-    }
-    updateProgress(true);
-  });
+  R.pager.layout();
+  R.pager.go(where === "end" ? R.pager.count - 1 : where ? R.pager.leafOfPlace(where.i, where.off) : 0, direction);
+  R.place = where?.i != null ? where : R.pager.place();
+  updateProgress();
+}
+/** One page forward (1) or back (-1), into the next chapter if needed. */
+function flip(d) {
+  if (!R?.pager) return;
+  const { pager } = R;
+  if (pager.at + d >= 0 && pager.at + d < pager.count) {
+    closeSheet();
+    pager.go(pager.at + d, d);
+    R.place = pager.place();
+    updateProgress();
+  } else if (R.sections[R.sec + d]) showSection(R.sec + d, d < 0 ? "end" : null, d);
+}
+/** After turning the iPad or changing the text size: new pages, same place. */
+function relayout() {
+  if (!R?.pager) return;
+  R.pager.layout();
+  R.pager.go(R.pager.leafOfPlace(R.place.i, R.place.off));
+  updateProgress();
 }
 
 function topOffset() {
@@ -799,34 +841,25 @@ function topOffset() {
   return bar ? bar.getBoundingClientRect().bottom : 0;
 }
 
-let progressQueued = false;
-function scheduleProgress() {
-  if (progressQueued) return;
-  progressQueued = true;
-  requestAnimationFrame(() => { progressQueued = false; updateProgress(false); });
-}
-function updateProgress(force) {
-  if (!R?.els) return;
-  const { article } = R.els;
-  const top = topOffset() + 4;
-  let idx = R.sections[R.sec].start;
-  for (const el of article.children) {
-    if (!el.dataset.i) continue;
-    if (el.getBoundingClientRect().bottom > top) { idx = +el.dataset.i; break; }
-  }
+function updateProgress() {
+  if (!R?.pager) return;
+  const { pager, place, els } = R, last = pager.at === pager.count - 1, lastSec = R.sec === R.sections.length - 1;
   const total = R.before[R.before.length - 1] || 1;
-  let pct = (R.before[idx] / total) * 100;
-  const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 6;
-  if (atEnd && R.sec === R.sections.length - 1) pct = 100;
-  else if (atEnd) pct = (R.before[R.sections[R.sec].end] / total) * 100;
+  // The last page counts as read, and part of a long paragraph counts in part.
+  const words = last ? R.before[R.sections[R.sec].end] : R.before[place.i] + (R.before[place.i + 1] - R.before[place.i]) * (place.off / (R.blocks[place.i].s.length || 1));
+  const pct = last && lastSec ? 100 : (words / total) * 100;
   const p = R.book.progress || (R.book.progress = { block: 0, percent: 0, seconds: 0 });
-  const changed = p.block !== idx || Math.abs(p.percent - pct) > 0.05;
-  p.block = idx;
+  p.block = place.i;
+  p.within = { block: place.i, off: place.off }; // only counts while `block` is the same
   p.percent = pct;
   if (pct >= 99.5 && !p.finishedAt) p.finishedAt = Date.now();
-  R.els.pctEl.textContent = Math.round(pct) + "%";
-  R.els.barFill.style.width = pct + "%";
-  if (changed || force) R.dirty = true;
+  els.pctEl.textContent = Math.round(pct) + "%";
+  els.barFill.style.width = pct + "%";
+  els.leafNo.textContent = `${pager.at + 1} / ${pager.count}`;
+  els.leafNo.setAttribute("aria-label", `Page ${pager.at + 1} of ${pager.count} in this chapter`);
+  els.prevBtn.disabled = pager.at === 0 && R.sec === 0;
+  els.nextBtn.disabled = last && lastSec;
+  R.dirty = true;
 }
 
 async function tick() {

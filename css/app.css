@@ -296,10 +296,15 @@ body.dragging .drop-hint { display: grid; }
 .rbar .pct { min-width: 38px; text-align: right; color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .type-panel { position: fixed; z-index: 25; top: 60px; right: 12px; width: min(300px, calc(100vw - 24px)); padding: 16px; display: grid; gap: 14px; box-shadow: var(--shadow); }
 
-/* The text lies on a sheet of paper, like the real pages of a PDF. */
+/* The text lies on sheets of paper that flip (js/flip.js), like the real pages of a PDF. */
+.reader.flip { display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+.reader.flip > .rbar, .reader.flip > .secnav { flex: none; }
+.stage { flex: 1; min-height: 0; display: flex; justify-content: center; padding: 14px 16px; overflow: hidden; }
+.flow { flex: 1; min-height: 0; overflow: hidden; column-fill: auto; orphans: 2; widows: 2; }
+.leaf-no { flex: none; padding-top: 10px; text-align: center; font: 0.8rem/1.4 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
 .page {
-  width: min(42em, 100% - 32px); min-height: calc(100vh - 160px); min-height: calc(100dvh - 160px);
-  margin: 18px auto 28px; padding: 56px clamp(28px, 9%, 84px) 48px;
+  display: flex; flex-direction: column;
+  width: min(42em, 100%); padding: 48px clamp(28px, 9%, 84px) 14px;
   background: var(--surface); color: var(--ink);
   box-shadow: 0 0 0 1px var(--line), 0 2px 10px rgb(0 0 0 / .08);
   font-family: var(--serif); font-size: var(--read-size); line-height: var(--read-lh);
@@ -316,7 +321,7 @@ body.dragging .drop-hint { display: grid; }
   }
 }
 .page p { margin: 0 0 0.85em; text-align: start; }
-.page h2 { font-size: 1.9em; margin: 1.2em 0 0.6em; line-height: 1.05; hyphens: manual; }
+.page h2 { break-after: avoid; break-inside: avoid; font-size: 1.9em; margin: 1.2em 0 0.6em; line-height: 1.05; hyphens: manual; }
 .page h2:first-child { margin-top: 0.4em; }
 .page ::selection { background: var(--accent-soft); }
 ::highlight(lu-active) { background-color: var(--mark); color: var(--mark-ink); }
@@ -351,9 +356,12 @@ mark.lu-active { background: var(--mark); color: var(--mark-ink); }
   .cover-author { line-height: 1.15; }
   .cover-author { font-size: 0.7rem; }
 
-  .page { width: calc(100% - 16px); margin: 8px auto 16px; padding: 26px 18px 32px; }
+  .stage { padding: 8px; }
+  .page { padding: 24px 18px 8px; }
+  .leaf-no { padding-top: 6px; }
   .secnav .btn { padding: 6px 10px; }
 }
+@media (max-height: 520px) { .stage { padding: 6px 16px; } .page { padding-top: 14px; padding-bottom: 6px; } .leaf-no { padding-top: 2px; } }
 @media (max-width: 480px) { .rbar .pct { display: none; } }
 @media (min-width: 701px) and (max-width: 900px) { .topbar { gap: 6px; } .topbar .tabs { gap: 0; } .topbar .tabs a { padding: 10px; gap: 6px; } }
 @media (max-width: 380px) {
