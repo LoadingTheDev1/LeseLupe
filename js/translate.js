@@ -131,9 +131,9 @@ export class NeedsDownload extends Error { constructor(mb) { super("Download nee
 export async function translate(text, src, tgt, settings, { online = settings.online, download = false } = {}) {
   text = text.trim();
   if (!text || src === tgt) return { text, engine: "none" };
-  const key = `t2|${src}|${tgt}|${text}`;
+  const key = `t3|${src}|${tgt}|${text}`;
   const hit = await db.get("cache", key).catch(() => null);
-  if (hit) return hit.v;
+  if (hit?.v?.text?.trim()) return hit.v;
   let result = null, lastErr = null;
   const mb = await engine.missingMB(src, tgt).catch(() => null);
   if (mb === 0 || (mb && download)) {
@@ -144,7 +144,7 @@ export async function translate(text, src, tgt, settings, { online = settings.on
   }
   if (!result && "Translator" in self) {
     const out = await onDeviceTranslate(text, src, tgt, false).catch(() => null);
-    if (out) result = { text: out, engine: "device" };
+    if (out?.trim()) result = { text: out, engine: "device" };
   }
   if (!result && online) {
     try { result = { text: await myMemoryTranslate(text, src, tgt, settings.email), engine: "online" }; } catch (e) { lastErr = e; }

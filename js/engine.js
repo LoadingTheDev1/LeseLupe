@@ -2,6 +2,7 @@
 const base = new URL('../', import.meta.url);
 const FILES = { model: 'model.bin.gz', shortlist: 'lex.bin.gz', vocab: 'vocab.spm.gz' };
 const CACHE = 'leselupe-models-v1';
+const WORKER = 'translator-worker.js?v=2'; // raise the number whenever that file changes, because devices keep a copy
 let worker, ready, seq = 0;
 const waiting = new Map(), loaded = new Map();
 
@@ -19,7 +20,7 @@ function reset(error) {
 }
 function start() {
   return ready ??= (async () => {
-    worker = new Worker(new URL('vendor/bergamot/translator-worker.js', base));
+    worker = new Worker(new URL(`vendor/bergamot/${WORKER}`, base));
     worker.onmessage = ({ data }) => {
       const w = waiting.get(data.id); if (!w) return;
       waiting.delete(data.id);
@@ -53,8 +54,8 @@ async function getFile(url) {
 // Keep the engine itself too, so translation works offline even if the service worker wasn't running yet.
 async function keepEngine() {
   if (!self.caches) return;
-  const cache = await caches.open('leselupe-engine-1');
-  for (const f of ['translator-worker.js', 'bergamot-translator-worker.js', 'bergamot-translator-worker.wasm']) {
+  const cache = await caches.open('leselupe-engine-2');
+  for (const f of [WORKER, 'bergamot-translator-worker.js', 'bergamot-translator-worker.wasm']) {
     const url = new URL(`vendor/bergamot/${f}`, base).href;
     if (!await cache.match(url)) await cache.add(url);
   }
@@ -105,5 +106,6 @@ export async function translate(text, from, to) {
   const r = route(from, to);
   const models = r.map(p => { const [from, to] = p.split('-'); return { from, to }; });
   const [out] = await call('translate', { models, texts: [{ text, html: false, qualityScores: false }] });
+  if (!out.target.text.trim() && /\p{L}/u.test(text)) { reset(new Error('Translation engine restarted')); throw new Error('empty translation'); }
   return { text: out.target.text, uncertain: r.length > 1 };
 }

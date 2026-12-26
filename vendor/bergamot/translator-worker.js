@@ -225,7 +225,9 @@ class BergamotTranslatorWorker {
      */
     linkFallbackIntGemm(info) {
         const mapping = Object.entries(BergamotTranslatorWorker.GEMM_TO_FALLBACK_FUNCTIONS_MAP).map(([key, name]) => {
-            return [key, (...args) => Module['asm'][name](...args)]
+            // Changed for Leselupe: the result is kept in a variable on purpose. Returning the call directly is a
+            // "tail call", and Safari 27.2 then passes NaN instead of 0 and 1 (WebKit bug 329421), so translations came out empty.
+            return [key, (...args) => { const result = Module['asm'][name](...args); return result; }]
         });
 
         return Object.fromEntries(mapping);
