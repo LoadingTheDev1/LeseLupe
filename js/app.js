@@ -125,17 +125,24 @@ let settings = {
   online: undefined, // MyMemory; decided in loadSettings, off by default
   shelf: "",
   theme: "system",
-  fontSize: 19,
-  lineHeight: 1.7,
+  fontSize: 0, // 0 = the size that suits the device, see textSize
+  lineHeight: 0,
+  sizes: 2,
   email: "",
   tapMode: "word",
   lastList: "My words",
   zoom: "page", // real pages: "page" = the whole page fits the screen, 1 = as wide as the screen
   sentenceToo: true, // a tapped word also gets its sentence translated, once the translator is on the device
 };
+// Phones get smaller text, so that a page holds about as much as a page of a pocket book.
+const onPhone = () => Math.min(screen.width, screen.height) < 500;
+const textSize = () => settings.fontSize || (onPhone() ? 14 : 19);
+const lineSpace = () => settings.lineHeight || (onPhone() ? 1.5 : 1.7);
 async function loadSettings() {
   const s = await db.kvGet("settings").catch(() => null);
   if (s) settings = { ...settings, ...s };
+  // Before version 38 the size was always saved, also when nobody had picked one.
+  if (s && s.sizes === undefined) { if (s.fontSize === 19) settings.fontSize = 0; if (s.lineHeight === 1.7) settings.lineHeight = 0; }
   settings.cloud ??= true; // version 17 saved an empty answer until the reader chose
   // People who chose the online translator or gave an email before keep it.
   if (settings.online === undefined) settings.online = settings.engine === "online" || !!settings.email;
@@ -157,15 +164,15 @@ function applyLook() {
   setUi(settings.ui);
   if (settings.theme === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", settings.theme);
-  root.style.setProperty("--read-size", settings.fontSize + "px");
-  root.style.setProperty("--read-lh", String(settings.lineHeight));
+  root.style.setProperty("--read-size", textSize() + "px");
+  root.style.setProperty("--read-lh", String(lineSpace()));
   const meta = $('meta[name="theme-color"]');
   if (meta) meta.content = getComputedStyle(root).getPropertyValue(document.body.classList.contains("reading") ? "--bg" : "--hero").trim() || "#17675f";
 }
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v37"; // the same as VERSION in sw.js
+const APP = "leselupe-v38"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -593,7 +600,7 @@ async function renderReader(id) {
   const typeBtn = h("button", { class: "icon-btn", "aria-label": T("Theme and text size"), html: I.type });
   const typePanel = h("div", { class: "type-panel card", hidden: true }, themePicker(), sizeSlider(),
     h("label", { class: "field" }, h("span", {}, T("Line spacing")),
-      h("input", { type: "range", min: 1.4, max: 2.1, step: 0.05, value: String(settings.lineHeight), oninput: (e) => { settings.lineHeight = +e.target.value; saveSettings(); } })));
+      h("input", { type: "range", min: 1.3, max: 2.1, step: 0.05, value: String(lineSpace()), oninput: (e) => { settings.lineHeight = +e.target.value; saveSettings(); } })));
   typeBtn.addEventListener("click", () => { typePanel.hidden = !typePanel.hidden; });
   const wordsLink = schoolBook(book.catalogId)?.words ? h("a", { class: "icon-btn", href: "#/class/" + book.catalogId, "aria-label": T("Class words for this book"), html: I.toc }) : null;
 
@@ -2051,7 +2058,7 @@ function themePicker() {
 }
 function sizeSlider() {
   return h("label", { class: "field" }, h("span", {}, T("Text size in books")),
-    h("input", { type: "range", min: 15, max: 32, step: 1, value: String(settings.fontSize), oninput: (e) => { settings.fontSize = +e.target.value; saveSettings(); } }));
+    h("input", { type: "range", min: 12, max: 32, step: 1, value: String(textSize()), oninput: (e) => { settings.fontSize = +e.target.value; saveSettings(); } }));
 }
 
 // ---------------------------------------------------------------- start

@@ -8,7 +8,7 @@ export function bookSize(width, height) {
   const two = Math.min(Math.floor(width / 2), Math.round(height * 0.74));
   const per = width > height * 1.15 && two >= 370 ? 2 : 1;
   const page = per === 2 ? two : Math.min(width, Math.round(height * 0.74));
-  return { per, page, height: Math.min(height, Math.round(page * 1.75)), margin: Math.max(18, Math.min(72, Math.round(page * 0.105))) };
+  return { per, page, height: Math.min(height, Math.round(page * (page < 480 ? 1.9 : 1.75))), margin: Math.max(18, Math.min(72, Math.round(page * (page < 480 ? 0.07 : 0.105)))) };
 }
 
 /** Can this browser split words of a language at the end of a line? */

@@ -374,8 +374,7 @@ mark.lu-active { background: var(--mark); color: var(--mark-ink); }
   .grades button { min-width: 50px; height: 48px; padding: 4px 11px; font-size: 1.2rem; }
   .grades button b { font-size: 1.6rem; }
   .covers { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 20px 12px; }
-  .cover { padding: 9px; }
-  .cover.wanted { padding-top: 15px; }
+  .cover { padding: 10px 8px 9px 15px; }
   .cover-title { font-size: 1.22rem; }
   .lens { width: 58%; right: -14%; bottom: -12%; font-size: 2.7rem; border-width: 5px; }
   .cover-author { line-height: 1.15; }
