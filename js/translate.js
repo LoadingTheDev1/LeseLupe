@@ -8,7 +8,7 @@
 import { T } from "./i18n.js";
 import * as db from "./db.js";
 import * as engine from "./engine.js";
-import { translateOnline, BOOKS_URL } from "./online.js";
+import { translateOnline, wordOnline, BOOKS_URL } from "./online.js";
 import { sentenceKey } from "./text.js";
 
 // Read when shown, so the names follow the language of the site.
@@ -148,6 +148,26 @@ export async function readyTranslation(text, src, tgt, file) {
   }
   if (!cloudFits(src, tgt)) return null;
   return (await db.get("cache", `ai1|${src}|${tgt}|${sentenceKey(text)}`).catch(() => null))?.v || null;
+}
+
+/** What a word means in its sentence, from the AI: {base, meaning}. Null when it isn't available, so the dictionary has to do. `at` is the word's place in the sentence. */
+export async function wordInContext(word, sentence, at, src, tgt, settings) {
+  if (!cloudFits(src, tgt) || !(at >= 0) || sentence.slice(at, at + word.length) !== word) return null;
+  let from = 0, to = sentence.length; // very long sentences are cut around the word
+  if (to > 400) {
+    if (at > 200) from = sentence.indexOf(" ", at - 200) + 1;
+    if (from > at) from = at;
+    if (from + 400 < to) to = Math.max(at + word.length, sentence.lastIndexOf(" ", from + 400));
+  }
+  const text = sentence.slice(from, to), key = `aw1|${src}|${tgt}|${at - from}|${word}|${text}`;
+  const hit = await db.get("cache", key).catch(() => null);
+  if (hit) return hit.v;
+  if (!settings.cloud || !navigator.onLine) return null;
+  try {
+    const { base, meaning } = await wordOnline(text, word, at - from, src, tgt), v = { base, meaning };
+    db.put("cache", { k: key, v, t: Date.now() }).catch(() => {});
+    return v;
+  } catch (e) { return null; }
 }
 
 export async function translate(text, src, tgt, settings, { online = settings.online, download = false, file = null, local = false } = {}) {

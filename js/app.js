@@ -3,7 +3,7 @@ import { importFile, buildSections, finalizeBook } from "./importers.js";
 import { loadPages, openPdf } from "./pages.js";
 import { joinPages } from "./pagetext.js";
 import { WORD_RE, wordAt, sentenceInBlocks, countWords } from "./text.js";
-import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, readyTranslation, cloudFits } from "./translate.js";
+import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, readyTranslation, cloudFits, wordInContext } from "./translate.js";
 import * as engine from "./engine.js";
 import { lookup, toTurkish, englishStems } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
@@ -174,7 +174,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v43"; // the same as VERSION in sw.js
+const APP = "leselupe-v44"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1075,20 +1075,30 @@ function closeSheet() {
   lookupToken++;
   clearHighlight();
 }
+const phone = () => window.matchMedia("(max-width: 700px)").matches;
+/** Puts the window where it doesn't cover the tapped word: below it, or above it when the word is low on the screen. The side depends only on the word, so the window doesn't jump while it fills. */
 function placeSheet(rect) {
-  if (window.matchMedia("(max-width: 700px)").matches || !rect) {
-    sheet.classList.add("bottom");
-    sheet.style.left = sheet.style.top = "";
+  const small = phone(), vh = window.innerHeight, vw = document.documentElement.clientWidth, gap = 10;
+  const want = Math.round(small ? vh * 0.62 : Math.min(vh * 0.7, 560));
+  const below = rect ? vh - rect.bottom - gap : want, above = rect ? rect.top - gap : 0;
+  const under = below >= Math.min(want, 400) || below >= above;
+  const height = Math.min(want, Math.max(240, (under ? below : above) - (small ? 0 : 8)));
+  sheet.dataset.phone = small;
+  sheet.style.maxHeight = height + "px";
+  sheet.style.left = sheet.style.top = sheet.style.bottom = sheet.style.width = "";
+  sheet.classList.toggle("bottom", (small || !rect) && under);
+  sheet.classList.toggle("top", small && !under);
+  if (small || !rect) return;
+  const left = rect.left - 20, right = vw - rect.right - 20, beside = Math.max(left, right);
+  if (Math.max(below, above) < 240 && beside >= 260) { // a phone on its side: next to the word
+    const wide = Math.min(380, beside);
+    Object.assign(sheet.style, { width: wide + "px", left: (right >= left ? rect.right + 10 : rect.left - 10 - wide) + "px", top: "8px", maxHeight: vh - 16 + "px" });
     return;
   }
-  sheet.classList.remove("bottom");
-  const w = sheet.offsetWidth, hgt = sheet.offsetHeight;
-  const vw = document.documentElement.clientWidth, vh = window.innerHeight;
-  const left = Math.min(Math.max(12, rect.left + rect.width / 2 - w / 2), vw - w - 12);
-  const below = rect.bottom + 10, above = rect.top - hgt - 10;
-  const top = below + hgt < vh - 8 || above < 70 ? below : above;
-  sheet.style.left = left + "px";
-  sheet.style.top = Math.max(8, top) + "px";
+  const w = sheet.offsetWidth;
+  sheet.style.left = Math.min(Math.max(12, rect.left + rect.width / 2 - w / 2), vw - w - 12) + "px";
+  if (under) sheet.style.top = Math.max(8, Math.min(rect.bottom + gap, vh - height - 8)) + "px";
+  else sheet.style.bottom = Math.max(8, Math.min(vh - rect.top + gap, vh - height - 8)) + "px"; // grows upwards from the word
 }
 function errorText(e) {
   if (e instanceof QuotaError) return T("Today's free online translations are used up. Download the on-device translator in Settings to keep going.");
@@ -1231,6 +1241,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   const body = sheetFrame(h("div", { class: "sheet-title" }, h("span", { class: "w", lang: src }, word), posEl), () => speak(word, src), () => openWord(typed, original, rect, startAt, choice, ctxTr.asked));
   const mainEl = h("div", { class: "meaning" }, h("p", { class: "loading" }, T("Looking up…")));
   const extraEl = h("div", { class: "extra" });
+  const inEl = h("div", { class: "in-context", hidden: true });
   const ctxTr = h("div", { class: "ctx-tr" });
   const note = h("p", { class: "source-note" });
   const notes = new Set();
@@ -1245,7 +1256,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     hint.hidden = !hint.childNodes.length;
   };
   drawHint(fix);
-  body.append(hint, mainEl, extraEl, await saveControls(() => entry),
+  body.append(hint, inEl, mainEl, extraEl, await saveControls(() => entry),
     h("div", { class: "ctx" }, h("p", { class: "ctx-src", lang: src }, shown.replace(/^[–—-]\s*/, "")), meant ? h("p", { class: "fine", lang: src }, "Corrected: " + sentence) : null, src === tgt ? null : ctxTr), note);
   if (token !== lookupToken) return;
   placeSheet(rect);
@@ -1260,6 +1271,39 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
       if (free && token === lookupToken && !ctxTr.run) show();
     })().catch(() => {});
   }
+
+  // The AI reads the word in its sentence. The dictionary is there at once and stays as the second opinion, or the only one offline.
+  let ai = null, dict = null;
+  const bare = (s) => plainKey(s).replace(/^(der|die|das|to) /, "");
+  const settle = () => {
+    if (!ai || !dict || token !== lookupToken) return;
+    const same = !dict.lemma || (" " + bare(ai.base) + " ").includes(" " + bare(dict.lemma) + " ");
+    entry.tr = ai.meaning; entry.uncertain = false;
+    entry.lemma = ai.base.toLowerCase() === word.toLowerCase() ? "" : ai.base;
+    if (!same) { entry.def = ""; entry.pos = ""; posEl.textContent = ""; }
+    mainEl.classList.add("second"); // smaller, below the meaning in the sentence
+    mainEl.querySelector(".unsure")?.remove();
+    const base = mainEl.querySelector(".lemma");
+    if (same && base) { // the dictionary knows the article
+      if (bare(ai.base) === bare(dict.lemma) && !/^sich /.test(ai.base)) { inEl.querySelector(".lemma")?.remove(); inEl.append(base); entry.lemma = dict.shown === word ? "" : dict.shown; } else base.remove();
+    }
+    mainEl.hidden = extraEl.hidden = !same;
+    if (!mainEl.childNodes.length) mainEl.hidden = true;
+    else mainEl.prepend(h("p", { class: "small-label" }, T("In the dictionary")));
+    placeSheet(rect);
+  };
+  const asking = src !== tgt && cloudFits(src, tgt) && !(student && fix?.kind === "slang") ? wordInContext(word, full, at ?? full.indexOf(word), src, tgt, settings) : Promise.resolve(null);
+  if (settings.cloud && navigator.onLine && src !== tgt && cloudFits(src, tgt)) { inEl.hidden = false; inEl.append(h("p", { class: "loading" }, T("Reading the sentence…"))); }
+  asking.then((r) => {
+    if (token !== lookupToken) return;
+    inEl.hidden = !r; inEl.textContent = "";
+    if (!r) return placeSheet(rect);
+    ai = r;
+    inEl.append(h("p", { class: "small-label" }, T("In this sentence")), h("p", { class: "main-tr", lang: tgt }, r.meaning), bare(r.base) === word.toLowerCase() && r.base.toLowerCase() === word.toLowerCase() ? "" : h("p", { class: "lemma" }, T("Base form: "), h("b", { lang: src }, r.base)));
+    addNote(engineNote("ai"));
+    settle();
+    placeSheet(rect);
+  });
 
   const offline = ["de", "en", "tr"].includes(src);
   if (fix?.kind === "slang" && !choice) {
@@ -1304,7 +1348,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   }
   const defs = !found ? [] : found.kind === "compound"
     ? found.parts.map((p) => `${p.lemma}: ${p.entries[0].defs[0]}`)
-    : found.entries.flatMap((e, i) => e.defs.slice(0, i ? 2 : 3)).slice(0, 5);
+    : [...new Set(found.entries.flatMap((e, i) => e.defs.slice(0, i ? 2 : 3)))].slice(0, 5);
   if (defs.length) entry.def = defs.slice(0, 2).join("; ");
   if (!entry.tr && turkish.length) { entry.tr = turkish.slice(0, 3).join(", "); mainEl.append(h("p", { class: "main-tr", lang: "tr" }, entry.tr)); }
   if (defs.length && (tgt === "en" || src === tgt)) {
@@ -1312,16 +1356,18 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     mainEl.append(h("ol", { class: "senses" }, defs.map((d) => h("li", {}, d))));
   }
   // No Turkish entry: translate the word itself when a translator is ready.
-  if (!entry.tr && src !== tgt) {
-    const base = found?.lemma || word;
+  const missing = !entry.tr && src !== tgt, known = missing && !!(await asking);
+  if (token !== lookupToken) return;
+  if (missing && !known) {
+    const base = found?.lemma || word; // the small model invents words, so it is only asked when the dictionary has nothing at all
     let r = null, err = null;
-    try { r = await translate(base, src, tgt, settings, { local: true }); } catch (e) { err = e; }
+    if (!defs.length) try { r = await translate(base, src, tgt, settings, { local: true }); } catch (e) { err = e; }
     if (token !== lookupToken) return;
     if (r) { entry.tr = r.text; guessed = true; mainEl.append(h("p", { class: "main-tr", lang: tgt }, r.text)); addNote(engineNote(r.engine)); }
     else if (defs.length) entry.tr = defs[0];
     else if (failed && !navigator.onLine) mainEl.append(h("p", { class: "err" }, T("This part of the dictionary isn't on your device yet. Connect once, or download everything in Settings.")));
     else mainEl.append(h("p", {}, T("Not in the dictionary. It may be a name.")), err instanceof NeedsDownload ? h("p", { class: "fine" }, T("Translating the whole sentence can help.")) : null);
-  } else if (!entry.tr && !defs.length) mainEl.append(h("p", {}, failed ? T("The dictionary couldn't be reached.") : T("Not in the dictionary. It may be a name.")));
+  } else if (!missing && !entry.tr && !defs.length) mainEl.append(h("p", {}, failed ? T("The dictionary couldn't be reached.") : T("Not in the dictionary. It may be a name.")));
   if (defs.length && tgt !== "en" && src !== tgt) extraEl.append(h("p", { class: "fine" }, h("b", {}, T("English: ")), entry.def));
 
   entry.uncertain = guessed;
@@ -1333,6 +1379,8 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   if (found) addNote(T("Dictionary: Wiktionary") + (turkish.length ? T(" and FreeDict") : ""));
   else if (turkish.length) addNote(T("Dictionary: FreeDict"));
   if (!offline) addNote(T("Looked up online"));
+  dict = { lemma: found?.lemma || "", shown: entry.lemma || word };
+  settle();
   placeSheet(rect);
 }
 
@@ -1406,7 +1454,7 @@ document.addEventListener("pointerdown", (e) => {
   if (sheet.contains(e.target) || (e.target.closest && e.target.closest("#page, .sel-btn, .pdf-paper.tap, dialog"))) return;
   closeSheet();
 });
-window.addEventListener("resize", () => { if (!sheet.hidden) sheet.classList.toggle("bottom", window.matchMedia("(max-width: 700px)").matches); });
+window.addEventListener("resize", () => { if (!sheet.hidden && sheet.dataset.phone !== String(phone())) placeSheet(null); });
 
 // ---------------------------------------------------------------- words
 const wordsState = { kind: "words", list: "All", book: "", q: "" };
@@ -2018,7 +2066,7 @@ async function renderSettings() {
   const online = h("fieldset", { class: "card pad" }, h("legend", {}, T("Online translation")),
     check(T("Better translations by AI"), !!settings.cloud, (v) => { settings.cloud = v; saveSettings(); }),
     h("p", {}, T("Heads up: the AI can mess up, especially with old German books")),
-    h("p", { class: "fine" }, T("Sentences you ask to translate are sent to Leselupe's server at Cloudflare and saved there for everyone, without your name. To count the daily limit, your device sends a random number. Your books are never sent. When this is off or you're offline, the translator on your device is used, which is less exact.")),
+    h("p", { class: "fine" }, T("Words you tap (with their sentence) and sentences you translate are sent to Leselupe's server at Cloudflare and saved there for everyone, without your name. To count the daily limit, your device sends a random number. Your books are never sent. When this is off or you're offline, the dictionary and the translator on your device are used, which are less exact.")),
     check(T("Use MyMemory when on-device translation isn't available"), !!settings.online, (v) => { settings.online = v; saveSettings(); }),
     h("p", { class: "fine" }, T("This sends the word or sentence to MyMemory, a free service with a daily limit. It's off unless you turn it on.")),
     h("p", { class: "kv fine" }, h("span", {}, T("Used today")), h("span", { class: "num" }, T("{0} of about {1} characters", used.toLocaleString(locale()), limit.toLocaleString(locale())))),

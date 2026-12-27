@@ -82,14 +82,17 @@ export async function fetchBook(id, onProgress = () => {}) {
 }
 
 /** A sentence in Turkish or English from the server. Fails quickly, so the translator on the device can take over. */
-export async function translateOnline(text, from, to) {
+export async function translateOnline(text, from, to) { return (await askServer("/translate", { text, from, to })).text; }
+/** What a word means in its sentence: {base, meaning}. */
+export async function wordOnline(text, word, at, from, to) { return askServer("/word", { text, word, at, from, to }, "meaning"); }
+async function askServer(path, body, wants = "text") {
   let device = await db.kvGet("device").catch(() => null);
   if (!device) { device = crypto.randomUUID(); await db.kvSet("device", device).catch(() => {}); } // only for the daily limit; not kept with the sentence
   const stop = AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined;
-  const res = await fetch(BOOKS_URL + "/translate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, from, to, device }), signal: stop });
+  const res = await fetch(BOOKS_URL + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, device }), signal: stop });
   const data = await res.json();
-  if (!res.ok || !data.text?.trim()) throw Object.assign(new Error(T("The online translator isn't available right now.")), { code: data.error || "server" });
-  return data.text;
+  if (!res.ok || !data[wants]?.trim()) throw Object.assign(new Error(T("The online translator isn't available right now.")), { code: data.error || "server" });
+  return data;
 }
 
 const KEY = "leselupe-admin";

@@ -55,7 +55,7 @@ async function follow(found, lang) {
 }
 
 const upper = (s) => /^\p{Lu}/u.test(s);
-const PREFIXES = "ab an auf aus bei dar durch ein empor entgegen entlang fest fort frei gegenüber heim her herab heran herauf heraus herbei herein herum herunter hervor hin hinab hinauf hinaus hinein hinunter hinweg hinzu los mit nach nieder statt teil um unter vor voran voraus vorbei vorüber weg weiter wieder zu zurück zusammen über".split(" ");
+const PREFIXES = "ab an auf aus auseinander aneinander aufeinander durcheinander bei dar durch ein empor entgegen entlang fest fort frei gegenüber heim her herab heran herauf heraus herbei herein herum herunter hervor hin hinab hinauf hinaus hinein hinunter hinweg hinzu los mit nach nieder statt teil um unter vor voran voraus vorbei vorüber weg weiter wieder zu zurück zusammen zurecht über".split(" ");
 const PREFIX_SET = new Set(PREFIXES);
 
 function oldSpelling(w) {

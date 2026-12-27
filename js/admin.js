@@ -41,10 +41,10 @@ export async function renderAdmin(ui) {
     const min = Math.max(1, Math.ceil((reset - Date.now()) / 60000)), left = min < 60 ? `${min} ${T("min")}` : `${Math.floor(min / 60)} ${T("h")} ${min % 60} ${T("min")}`;
     const n = (x) => x.toLocaleString(locale());
     return h("section", { class: "card pad" }, h("h2", { class: "shelf-title" }, T("AI translations")),
-      h("p", {}, h("strong", {}, T("{0} of {1}", n(tr.today), n(tr.perDay))), T(" new sentences used today")),
+      h("p", {}, h("strong", {}, T("{0} of {1}", n(tr.today), n(tr.perDay))), T(" new words and sentences used today")),
       h("div", { class: "bar" }, h("span", { style: { width: Math.min(100, (100 * tr.today) / tr.perDay) + "%" } })),
       h("p", {}, T("Resets at {0}, in {1}", reset.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }), left)),
-      h("p", { class: "fine" }, T("{0} sentences saved in total. Saved sentences don't count again, and the books built into the app (Emilia Galotti, Der zerbrochene Krug) aren't counted here.", n(tr.saved))));
+      h("p", { class: "fine" }, T("{0} words and sentences saved in total. Saved ones don't count again, and the books built into the app (Emilia Galotti, Der zerbrochene Krug) aren't counted here.", n(tr.saved))));
   }
 
   // Every book of one grade: the school list first, then other books the admin added to it.
