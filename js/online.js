@@ -81,8 +81,11 @@ export async function fetchBook(id, onProgress = () => {}) {
   return { blocks, version: r.version, pdf, pageCount: r.pages };
 }
 
-/** A sentence in Turkish or English from the server. Fails quickly, so the translator on the device can take over. */
-export async function translateOnline(text, from, to) { return (await askServer("/translate", { text, from, to })).text; }
+/**
+ * A sentence in Turkish or English from the server: {text}, with by: "mymemory" and why when the AI couldn't answer.
+ * Fails quickly, so the translator on the device can take over; the error says in `backup` why MyMemory couldn't answer either.
+ */
+export async function translateOnline(text, from, to) { return askServer("/translate", { text, from, to, backup: true }); }
 /** What a word means: {base, meaning}. Only the word is sent. */
 export async function wordOnline(word, from, to) { return askServer("/word", { word, from, to }, "base"); }
 async function askServer(path, body, wants = "text") {
@@ -91,7 +94,7 @@ async function askServer(path, body, wants = "text") {
   const stop = AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined;
   const res = await fetch(BOOKS_URL + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, device }), signal: stop });
   const data = await res.json();
-  if (!res.ok || !data[wants]?.trim()) throw Object.assign(new Error(T("The online translator isn't available right now.")), { code: data.error || "server" });
+  if (!res.ok || !data[wants]?.trim()) throw Object.assign(new Error(T("The online translator isn't available right now.")), { code: data.error || "server", backup: data.backup });
   return data;
 }
 

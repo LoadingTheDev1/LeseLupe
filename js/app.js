@@ -3,7 +3,7 @@ import { importFile, buildSections, finalizeBook } from "./importers.js";
 import { loadPages, openPdf } from "./pages.js";
 import { joinPages } from "./pagetext.js";
 import { WORD_RE, wordAt, sentenceInBlocks, countWords } from "./text.js";
-import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, readyTranslation, cloudFits, explainWord, aiLimited } from "./translate.js";
+import { translate, lookupWord, LANG_NAMES, NeedsDownload, readyTranslation, cloudFits, explainWord, aiLimited } from "./translate.js";
 import * as engine from "./engine.js";
 import { lookup, toTurkish, englishStems, isName, looksLikeName } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
@@ -121,14 +121,11 @@ let settings = {
   ui: "tr", // the language of the site itself: Turkish, or English if picked in Settings
   target: "tr", // Turkish by default; English can be picked in Settings or in the reader
   targetChosen: false, // true once the reader picks a language
-  cloud: true, // sentences go to the Leselupe server for a better translation; can be turned off in Settings
-  online: undefined, // MyMemory; decided in loadSettings, off by default
   shelf: "",
   theme: "system",
   fontSize: 0, // 0 = the size that suits the device, see textSize
   lineHeight: 0,
   sizes: 2,
-  email: "",
   tapMode: "word",
   lastList: "My words",
   zoom: "page", // real pages: "page" = the whole page fits the screen, 1 = as wide as the screen
@@ -143,10 +140,8 @@ async function loadSettings() {
   if (s) settings = { ...settings, ...s };
   // Before version 38 the size was always saved, also when nobody had picked one.
   if (s && s.sizes === undefined) { if (s.fontSize === 19) settings.fontSize = 0; if (s.lineHeight === 1.7) settings.lineHeight = 0; }
-  settings.cloud ??= true; // version 17 saved an empty answer until the reader chose
-  // People who chose the online translator or gave an email before keep it.
-  if (settings.online === undefined) settings.online = settings.engine === "online" || !!settings.email;
-  delete settings.engine;
+  // Until version 51 the online translators had switches here, and MyMemory a field for an email.
+  if (s && ["cloud", "online", "email", "engine", "aiOk"].some((k) => k in s)) { for (const k of ["cloud", "online", "email", "engine", "aiOk"]) delete settings[k]; db.kvSet("settings", settings).catch(() => {}); }
   // English used to be the default. Move people who never picked it to Turkish, once.
   if (s && s.targetChosen === undefined) { settings.target = "tr"; settings.targetChosen = false; db.kvSet("settings", settings).catch(() => {}); }
   applyLook();
@@ -172,7 +167,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v51"; // the same as VERSION in sw.js
+const APP = "leselupe-v52"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1099,12 +1094,11 @@ function placeSheet(rect) {
   else sheet.style.bottom = Math.max(8, Math.min(vh - rect.top + gap, vh - height - 8)) + "px"; // grows upwards from the word
 }
 function errorText(e) {
-  if (e instanceof QuotaError) return T("Today's free online translations are used up. Download the on-device translator in Settings to keep going.");
   return e.message || T("Couldn't translate this right now.");
 }
 function engineNote(engine) {
   const ai = engine === "ai" || engine === "book", warn = R?.book.lang === "de" && (ai || engine === "device") ? T("Heads up: the AI can mess up, especially with old German books") : "";
-  return [engine === "device" ? T("Translated on your device") : engine === "online" ? T("Translated online by MyMemory") : ai && !warn ? T("Translated by AI, can contain mistakes") : "", warn].filter(Boolean).join(". ");
+  return [engine === "device" ? T("Translated on your device") : engine === "online" ? T("Translated by MyMemory, can contain mistakes") : ai && !warn ? T("Translated by AI, can contain mistakes") : "", warn].filter(Boolean).join(". ");
 }
 
 let targetChanged = () => {}; // keeps the button in the reader's top bar up to date
@@ -1264,7 +1258,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     // Shown right away if it costs nothing: finished translations, or the translator on the device where no better one exists.
     if (asked) { ctxTr.asked = true; show(); }
     else if (settings.sentenceToo) (async () => {
-      const free = await readyTranslation(sentence, src, tgt, bookTranslations(tgt)) || (!cloudFits(src, tgt) || settings.cloud === false) && await engine.missingMB(src, tgt) === 0;
+      const free = await readyTranslation(sentence, src, tgt, bookTranslations(tgt)) || !cloudFits(src, tgt) && await engine.missingMB(src, tgt) === 0;
       if (free && token === lookupToken && !ctxTr.run) show();
     })().catch(() => {});
   }
@@ -1330,7 +1324,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     const ask = !found ? word : ["separable", "compound"].includes(found.kind) ? found.lemma : /^\p{Lu}/u.test(word) && /^\p{Ll}/u.test(found.lemma) ? word[0].toLowerCase() + word.slice(1) : word;
     const box = h("div", { class: "doubt" }), btn = h("button", { class: "linklike", type: "button", onclick: async () => {
       box.replaceChildren(h("p", { class: "loading" }, T("Asking the AI…"))); placeSheet(rect);
-      const r = await explainWord(ask, src, tgt, settings, () => token === lookupToken);
+      const r = await explainWord(ask, src, tgt, () => token === lookupToken);
       if (token !== lookupToken) return;
       if (!r) box.replaceChildren(h("p", { class: "fine" }, aiLimited() && navigator.onLine ? T("Today's AI limit is used up. Try again later.") : T("The AI can't be reached right now. Try again later.")));
       else if (!r.meaning) box.replaceChildren(h("p", { class: "fine" }, T("The AI doesn't know a better meaning. It may be a name.")));
@@ -1354,9 +1348,9 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     const sure = found && (!found.uncertain || found.kind === "compound"), base = sure ? found.lemma : word;
     let r = null, err = null, info = null;
     if (!name && cloudFits(src, tgt)) {
-      const line = settings.cloud && navigator.onLine ? h("p", { class: "loading" }, T("Asking the AI…")) : null;
+      const line = navigator.onLine ? h("p", { class: "loading" }, T("Asking the AI…")) : null;
       if (line) { mainEl.append(line); placeSheet(rect); }
-      info = await explainWord(base, src, tgt, settings, () => token === lookupToken);
+      info = await explainWord(base, src, tgt, () => token === lookupToken);
       if (token !== lookupToken) return;
       line?.remove();
       if (!info && line && aiLimited()) addNote(T("Today's AI limit is used up, so this is only the dictionary"));
@@ -1378,7 +1372,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
       if (!defs.length && !info) {
         const line = h("p", { class: "loading" }, T("Translating…"));
         mainEl.append(line);
-        try { r = await translate(base, src, tgt, settings, { local: true }); } catch (e) { err = e; }
+        try { r = await translate(base, src, tgt, { local: true }); } catch (e) { err = e; }
         line.remove();
       }
       if (token !== lookupToken) return;
@@ -1391,7 +1385,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
 
   entry.uncertain = guessed;
   // The dictionary can be wrong. The AI is asked only when a student taps this, and its answer is kept for everyone.
-  if (src !== tgt && cloudFits(src, tgt) && settings.cloud && !fromAI && !name && (turkish.length || defs.length) && !inClass) extraEl.append(doubtBox());
+  if (src !== tgt && cloudFits(src, tgt) && !fromAI && !name && (turkish.length || defs.length) && !inClass) extraEl.append(doubtBox());
   if (found && whyText(found)) extraEl.append(h("p", { class: "fine" }, whyText(found)));
   if (guessed) mainEl.prepend(h("p", { class: "unsure" }, T("Best guess, check it against the sentence")));
   if (found?.others.length) {
@@ -1410,7 +1404,6 @@ const bookTranslations = (tgt) => (R?.book.source === "school" && schoolBook(R.b
 async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts = {}) {
   const run = box.run = (box.run || 0) + 1, old = () => token !== lookupToken || run !== box.run;
   const again = (o) => () => translateInto(box, text, src, tgt, token, onDone, onLayout, o);
-  const online = () => h("button", { class: "btn small ghost", onclick: again({ online: true }) }, T("Translate online once"));
   const line = h("p", { class: "loading" }, T("Translating…"));
   box.replaceChildren(line);
   let stop = null;
@@ -1421,14 +1414,14 @@ async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts 
       line.textContent = mb >= all * 0.97 ? T("Almost ready…") : T("Getting the translator ready: {0} of {1} MB", Math.floor(mb), all);
       bar.style.width = Math.min(100, (100 * mb) / all) + "%";
     });
-    box.append(h("div", { class: "bar thin" }, bar), h("p", { class: "fine" }, T("Only the first time. After that, sentences are translated right away, also offline.")), online(), h("p", { class: "fine" }, T("Online sends this sentence to MyMemory.")));
+    box.append(h("div", { class: "bar thin" }, bar), h("p", { class: "fine" }, T("Only the first time. After that, sentences are translated right away, also offline.")));
     onLayout();
   }
   try {
-    const r = await translate(text, src, tgt, settings, { ...opts, file: bookTranslations(tgt) });
+    const r = await translate(text, src, tgt, { ...opts, file: bookTranslations(tgt) });
     if (old()) return;
     box.replaceChildren(h("p", { lang: tgt }, r.text));
-    const backup = cloudFits(src, tgt) && settings.cloud && (r.engine === "device" || r.engine === "online");
+    const backup = cloudFits(src, tgt) && r.engine === "device";
     if (r.uncertain || backup) box.append(h("p", { class: "unsure" }, backup ? aiLimited() ? T("Today's AI limit is used up, so this is less exact. Try again later.") : T("Less exact: the better translator can't be reached right now") : T("Translated through English, so details can be wrong")));
     onDone(r);
   } catch (e) {
@@ -1436,9 +1429,8 @@ async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts 
     if (e instanceof NeedsDownload) {
       if (!navigator.connection?.saveData) return again({ download: true, mb: e.mb })();
       box.replaceChildren(h("p", { class: "fine" }, T("Sentences are translated on your device after one download of about {0} MB. Use Wi-Fi if you can.", e.mb)),
-        h("div", { class: "row-actions" }, h("button", { class: "btn small primary", onclick: again({ download: true, mb: e.mb }) }, T("Download")), online()),
-        h("p", { class: "fine" }, T("Online sends this sentence to MyMemory.")));
-    } else box.replaceChildren(h("p", { class: "err" }, errorText(e)), h("div", { class: "row-actions" }, h("button", { class: "btn small", onclick: again(opts) }, T("Try again")), opts.online || !navigator.onLine ? null : online()));
+        h("div", { class: "row-actions" }, h("button", { class: "btn small primary", onclick: again({ download: true, mb: e.mb }) }, T("Download"))));
+    } else box.replaceChildren(h("p", { class: "err" }, errorText(e)), h("div", { class: "row-actions" }, h("button", { class: "btn small", onclick: again(opts) }, T("Try again"))));
   } finally { stop?.(); }
   onLayout();
 }
@@ -2078,20 +2070,10 @@ async function renderSettings() {
     dl(T("Dictionary"), T("Word meanings for German, Turkish and English. About 11 MB. It downloads by itself the first time you open Leselupe."), async () => (await storedShare()) >= 1, (say) => downloadAll((n, t) => say(`${Math.round((n / t) * 100)}%`)), downloading()),
     pairs.map(([a, b, name, mb]) => dl(name, T("About {0} MB to download.", mb), async () => (await engine.missingMB(a, b)) === 0, async (say) => { say(T("Downloading…")); await engine.prepare(a, b); })));
 
-  const used = await onlineCharsToday();
-  const limit = settings.email ? 50000 : 5000;
-  const email = h("input", { type: "email", placeholder: "you@example.com", value: settings.email, autocomplete: "email" });
-  email.addEventListener("change", () => { settings.email = email.value.trim(); saveSettings(); toast(settings.email ? T("Email saved on this device") : T("Email removed")); });
-  const online = h("fieldset", { class: "card pad" }, h("legend", {}, T("Online translation")),
-    check(T("Better translations by AI"), !!settings.cloud, (v) => { settings.cloud = v; saveSettings(); }),
+  const online = h("section", { class: "card pad" }, h("h2", { class: "shelf-title" }, T("Online translation")),
     h("p", {}, T("Heads up: the AI can mess up, especially with old German books")),
-    h("p", { class: "fine" }, T("Sentences you translate and words the dictionary doesn't know (or whose meaning you ask about) are sent to Leselupe's server at Cloudflare and saved there for everyone, without your name. To count the daily limit, your device sends a random number. Your books are never sent. When this is off or you're offline, the dictionary and the translator on your device are used, which are less exact.")),
-    check(T("Use MyMemory when on-device translation isn't available"), !!settings.online, (v) => { settings.online = v; saveSettings(); }),
-    h("p", { class: "fine" }, T("This sends the word or sentence to MyMemory, a free service with a daily limit. It's off unless you turn it on.")),
-    h("p", { class: "kv fine" }, h("span", {}, T("Used today")), h("span", { class: "num" }, T("{0} of about {1} characters", used.toLocaleString(locale()), limit.toLocaleString(locale())))),
-    h("details", { open: !!settings.email }, h("summary", {}, T("Raise the daily limit")),
-      h("label", { class: "field" }, h("span", {}, T("Email for MyMemory (optional)")), email),
-      h("p", { class: "fine" }, T("Your email is saved only in this browser and sent to "), h("a", { href: "https://mymemory.translated.net", target: "_blank", rel: "noopener" }, "MyMemory"), T(" with each online translation. Leselupe has no connection to them, and their privacy policy applies."))));
+    h("p", { class: "fine" }, T("Sentences you translate and words the dictionary doesn't know (or whose meaning you ask about) are sent to Leselupe's server at Cloudflare and saved there for everyone, without your name. To count the daily limit, your device sends a random number. Your books are never sent.")),
+    h("p", { class: "fine" }, T("When the AI can't answer, the sentence goes to "), h("a", { href: "https://mymemory.translated.net", target: "_blank", rel: "noopener" }, "MyMemory"), T(", a free translation service, also without your name. When you're offline, the dictionary and the translator on your device are used, which are less exact.")));
 
   const lookGroup = h("fieldset", { class: "card pad" }, h("legend", {}, T("Look")), themePicker(), sizeSlider());
 
@@ -2111,7 +2093,7 @@ async function renderSettings() {
       if (await dialog(T("Restore this backup?"), h("p", {}, T("It has {0} books and {1} saved words. Anything on this device with the same entry is replaced; the rest stays.", n("books"), n("words"))), [{ label: T("Cancel") }, { label: T("Restore"), value: "yes", class: "primary" }]) !== "yes") return;
       for (const c of data.content || []) if (typeof c.pdf === "string") c.pdf = await (await fetch("data:application/pdf;base64," + c.pdf)).arrayBuffer();
       for (const s of STORES) if (data[s]) await db.putMany(s, data[s]);
-      if (data.settings && typeof data.settings === "object") { const { email: _, online: __, aiOk: ___, cloud: ____, ...rest } = data.settings; settings = { ...settings, ...rest }; saveSettings(); }
+      if (data.settings && typeof data.settings === "object") { const { email: _, online: __, aiOk: ___, cloud: ____, engine: _____, ...rest } = data.settings; settings = { ...settings, ...rest }; saveSettings(); }
       toast(T("Backup restored"));
       route();
     } catch (e) { toast(e.message, "error"); }
@@ -2120,8 +2102,7 @@ async function renderSettings() {
     h("p", { class: "fine" }, T("Books, progress and words are stored only in this browser. Safari can clear them if you don't open the site for a while, so add Leselupe to your Home Screen and download a backup now and then.")),
     h("div", { class: "row-actions" },
       h("button", { class: "btn", onclick: async () => {
-        const { email: _, ...safe } = settings;
-        const data = { app: "leselupe", version: 2, exportedAt: new Date().toISOString(), settings: safe };
+        const data = { app: "leselupe", version: 2, exportedAt: new Date().toISOString(), settings };
         for (const s of STORES) if (s !== "content") data[s] = await db.getAll(s);
         // Pages of books from the school are loaded again after restoring; own PDFs go into the backup.
         const online = new Set(data.books.filter((b) => b.source === "online" && (b.pages || b.pageTotal)).map((b) => b.id));

@@ -1,14 +1,16 @@
 // Sentence translation, tried in order:
-//  0. Finished translations that come with a school book, then the AI on the Leselupe server (unless turned off in Settings)
-//  1. Chrome's built-in on-device translator, when the browser already has it
-//  2. Mozilla's models running in the page (engine.js), once the reader has downloaded them
-//  3. MyMemory (online, daily limit), only if the reader allowed it in Settings
+//  1. Finished translations that come with a school book
+//  2. The AI on the Leselupe server; when it can't answer, the server asks MyMemory (mymemory.js)
+//  3. MyMemory straight from this device, only while the server has no email for it or can't be reached
+//  4. Mozilla's models running in the page (engine.js), then Chrome's built-in translator
+// Languages the server doesn't translate start at 4 and end with MyMemory.
 // Words come from the offline dictionary (dictionary.js); the Wiktionary lookup here covers other languages.
 // Every result is cached on the device, so tapping the same thing again costs nothing.
 import { T } from "./i18n.js";
 import * as db from "./db.js";
 import * as engine from "./engine.js";
 import { translateOnline, wordOnline, BOOKS_URL } from "./online.js";
+import { askMyMemory } from "./mymemory.js";
 import { sentenceKey } from "./text.js";
 import { EN_IRREGULAR } from "./lemma.js";
 
@@ -80,58 +82,6 @@ async function onDeviceTranslate(text, src, tgt, waitForDownload) {
   return withTimeout(tr.translate(text), 10000, null);
 }
 
-// ---------- MyMemory ----------
-function decodeEntities(s) {
-  const el = document.createElement("textarea");
-  el.innerHTML = s;
-  return el.value;
-}
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
-export async function onlineCharsToday() {
-  return (await db.kvGet("mm-" + today(), 0)) || 0;
-}
-async function addChars(n) {
-  const k = "mm-" + today();
-  await db.kvSet(k, ((await db.kvGet(k, 0)) || 0) + n);
-}
-function chunks(text, max = 450) {
-  if (text.length <= max) return [text];
-  const out = [];
-  let rest = text;
-  while (rest.length > max) {
-    let cut = rest.lastIndexOf(". ", max);
-    if (cut < max * 0.4) cut = rest.lastIndexOf(", ", max);
-    if (cut < max * 0.4) cut = rest.lastIndexOf(" ", max);
-    if (cut <= 0) cut = max;
-    out.push(rest.slice(0, cut + 1).trim());
-    rest = rest.slice(cut + 1);
-  }
-  if (rest.trim()) out.push(rest.trim());
-  return out;
-}
-export class QuotaError extends Error {}
-async function myMemoryTranslate(text, src, tgt, email) {
-  const parts = [];
-  for (const piece of chunks(text)) {
-    let url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(piece)}&langpair=${src}|${tgt}`;
-    if (email) url += `&de=${encodeURIComponent(email)}`;
-    const res = await fetch(url);
-    if (res.status === 429) throw new QuotaError(T("Today's free online translations are used up."));
-    if (!res.ok) throw new Error(T("The online translator didn't answer."));
-    const j = await res.json();
-    const out = j?.responseData?.translatedText || "";
-    if (/MYMEMORY WARNING|USED ALL AVAILABLE FREE/i.test(out) || String(j.responseStatus) === "429") {
-      throw new QuotaError(T("Today's free online translations are used up."));
-    }
-    if (String(j.responseStatus) !== "200") throw new Error(j.responseDetails || T("The online translator returned an error."));
-    parts.push(decodeEntities(out));
-    addChars(piece.length).catch(() => {});
-  }
-  return parts.join(" ");
-}
-
 // ---------- public: translate ----------
 /** Thrown when a one-time download would make on-device translation work. */
 export class NeedsDownload extends Error { constructor(mb) { super("Download needed"); this.mb = mb; } }
@@ -157,11 +107,11 @@ export async function readyTranslation(text, src, tgt, file) {
 }
 
 /** What a word means, from the AI, for words the dictionary has nothing for: {base, meaning}, with an empty meaning for a name. Null when the AI isn't available. */
-export async function explainWord(word, src, tgt, settings, still = () => true) {
+export async function explainWord(word, src, tgt, still = () => true) {
   if (!cloudFits(src, tgt)) return null;
   const key = `aw2|${src}|${tgt}|${word}`, hit = await db.get("cache", key).catch(() => null);
   if (hit) return hit.v;
-  if (!settings.cloud || !navigator.onLine) return null;
+  if (!navigator.onLine) return null;
   await new Promise((ok) => setTimeout(ok, 250)); // a window closed again at once was a slip of the finger
   if (!still()) return null;
   try {
@@ -172,18 +122,24 @@ export async function explainWord(word, src, tgt, settings, still = () => true) 
   } catch (e) { noteLimit(e); return null; }
 }
 
-export async function translate(text, src, tgt, settings, { online = settings.online, download = false, file = null, local = false } = {}) {
+export async function translate(text, src, tgt, { download = false, file = null, local = false } = {}) {
   text = text.trim();
   if (!text || src === tgt) return { text, engine: "none" };
   const ready = await readyTranslation(text, src, tgt, file);
   if (ready) return ready;
-  if (cloudFits(src, tgt) && !local && !download && navigator.onLine && text.length <= 1200) {
-    if (settings.cloud) try {
-      const v = { text: await translateOnline(text, src, tgt), engine: "ai" };
-      limited = false;
-      db.put("cache", { k: `ai1|${src}|${tgt}|${sentenceKey(text)}`, v, t: Date.now() }).catch(() => {});
-      return v;
-    } catch (e) { noteLimit(e); /* no connection or the limit is reached: the translator on the device takes over */ }
+  const fits = cloudFits(src, tgt), web = !local && navigator.onLine;
+  if (fits && !local) {
+    const mine = `mm1|${src}|${tgt}|${text}`, keep = (k, v) => { db.put("cache", { k, v, t: Date.now() }).catch(() => {}); return v; };
+    let direct = web && !download && text.length <= 1200;
+    if (direct) try {
+      const r = await translateOnline(text, src, tgt);
+      limited = r.why === "limit";
+      return r.by ? keep(mine, { text: r.text, engine: "online" }) : keep(`ai1|${src}|${tgt}|${sentenceKey(text)}`, { text: r.text, engine: "ai" });
+    } catch (e) { noteLimit(e); direct = !e.backup || e.backup === "setup"; } // its daily limit is for everyone, so nobody goes around it
+    const old = await db.get("cache", mine).catch(() => null);
+    if (old) return old.v;
+    const out = direct ? await askMyMemory(text, src, tgt).catch(() => null) : null;
+    if (out) return keep(mine, { text: out, engine: "online" });
   }
   const key = `t6|${src}|${tgt}|${text}`;
   const hit = await db.get("cache", key).catch(() => null);
@@ -200,12 +156,12 @@ export async function translate(text, src, tgt, settings, { online = settings.on
     const out = await onDeviceTranslate(text, src, tgt, false).catch(() => null);
     if (out?.trim()) result = { text: out, engine: "device" };
   }
-  if (!result && online) {
-    try { result = { text: await myMemoryTranslate(text, src, tgt, settings.email), engine: "online" }; } catch (e) { lastErr = e; }
+  if (!result && web && !fits) {
+    try { const out = await askMyMemory(text, src, tgt); if (out) result = { text: out, engine: "online" }; } catch (e) { lastErr = new Error(e.code === "limit" ? T("Today's free online translations are used up.") : T("The online translator didn't answer.")); }
   }
   if (!result) {
     if (mb && !lastErr) throw new NeedsDownload(mb);
-    throw lastErr || new Error(T("There is no on-device translation for this language. You can allow online translation in Settings."));
+    throw lastErr || new Error(T("There is no translation for this language right now."));
   }
   db.put("cache", { k: key, v: result, t: Date.now() }).catch(() => {});
   return result;
