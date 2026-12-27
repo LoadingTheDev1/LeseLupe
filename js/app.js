@@ -10,7 +10,7 @@ import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, find
 import { textWords } from "./textwords.js";
 import { bookSize, endTurn, makePages, offsetIn, openAt, pageControls, pdfSize, rangeIn, splitsWords, turnPage } from "./flip.js";
 import { isPlay, joinScenes, pieces, speakers } from "./play.js";
-import { BOOKS_URL, knownBooks, refreshBooks, fetchBook } from "./online.js";
+import { BOOKS_URL, knownBooks, listSeen, refreshBooks, fetchBook } from "./online.js";
 import { renderAdmin } from "./admin.js";
 import { GAMES, play } from "./games.js";
 import { ART, award, resultPanel, score, scoreCard } from "./reward.js";
@@ -19,7 +19,7 @@ import { fixWord, correct, shift, detectLanguage } from "./fix.js";
 import { storedShare, downloadAll, downloading, autoDownload } from "./dictionary.js";
 import { recognize } from "./recognize.js";
 import { isDue, schedule, queue, daysUntil } from "./srs.js";
-import { searchGutenberg, fetchGutenbergBook } from "./gutenberg.js";
+import { PICKS, fetchClassic, loadList, search } from "./gutenberg.js";
 import { SAMPLE_BOOK } from "./sample.js";
 import { repair } from "./repair.js";
 import { meaningsIn } from "./meaning.js";
@@ -174,7 +174,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v41"; // the same as VERSION in sw.js
+const APP = "leselupe-v42"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -361,7 +361,7 @@ function pickFiles(catalogId = null) { pickFor = catalogId; picker.multiple = !c
 const importButton = (label = T("Import a book")) => h("button", { class: "btn primary", onclick: () => pickFiles() }, icon("upload"), label);
 
 async function renderLibrary() {
-  let books = await db.getAll("books"), online = await knownBooks(), gone = false;
+  let books = await db.getAll("books"), online = await knownBooks(), gone = false, seen = await listSeen(), failed = false;
   await matchOldBooks(books);
   const words = await db.getAll("words");
   const wcount = {};
@@ -392,6 +392,7 @@ async function renderLibrary() {
     panel.setAttribute("aria-labelledby", "grade-" + settings.shelf);
     if (focus) { const t = tabs.querySelector('[aria-selected="true"]'); t.focus({ preventScroll: true }); t.scrollIntoView({ block: "nearest", inline: "center" }); }
     panel.textContent = "";
+    if (failed && !seen) panel.append(h("p", { class: "error" }, T("The online books couldn't be loaded."), " ", h("button", { class: "btn small", onclick: () => { failed = false; draw(); getList(); } }, T("Try again"))));
     const here = books.filter((b) => b.source !== "text" && shelfOf(b) === settings.shelf);
     const langs = ["de", "en", "tr", ...new Set([...here, ...online].map((b) => b.lang).filter((l) => !["de", "en", "tr"].includes(l)))];
     for (const lang of langs) {
@@ -400,13 +401,13 @@ async function renderLibrary() {
         const mine = here.filter((b) => b.catalogId === c.id);
         const more = online.filter((o) => schoolBook(o.catalogId) === c && !books.some((b) => b.id === "online-" + o.id));
         if (mine.length || more.length) tiles.push(...mine.map(tileOf), ...more.map(onlineTile));
-        else tiles.push(schoolTile(c));
+        else tiles.push(schoolTile(c, !seen && !failed ? () => openLater(c) : null));
       }
       tiles.push(...online.filter((o) => !schoolBook(o.catalogId) && o.lang === lang && shelfOf({ shelf: o.grade }) === settings.shelf && !books.some((b) => b.id === "online-" + o.id)).map(onlineTile));
       tiles.push(...here.filter((b) => !b.catalogId && b.lang === lang).sort((a, b) => b.addedAt - a.addedAt).map(tileOf));
       if (tiles.length) panel.append(h("section", {}, h("h2", { class: "shelf-title " + langClass(lang) }, LANG_NAMES[lang] || lang), lang === "tr" ? h("p", { class: "fine shelf-note" }, T("There is no translation for Turkish books, so don't use it for those")) : null, h("div", { class: "covers" }, tiles)));
     }
-    if (!panel.children.length) {
+    if (!panel.querySelector(".covers")) {
       panel.append(h("div", { class: "empty" }, h("h2", {}, T("Your own books go here")), h("p", {}, T("Anything you import that isn't on a school list shows up in this tab.")),
         h("div", { class: "row-actions" }, h("button", { class: "btn", onclick: async () => { location.hash = "#/read/" + await saveNewBook(finalizeBook(structuredClone(SAMPLE_BOOK)), { source: "sample" }); } }, T("Try a short German story")), h("a", { class: "btn", href: "#/discover" }, T("Find free classics")))));
     } else if (settings.shelf !== "other") panel.append(h("p", { class: "fine" }, T("White covers need your own PDF, EPUB or TXT. Your file stays on this device.")));
@@ -420,7 +421,33 @@ async function renderLibrary() {
   wrap.append(panel, h("footer", { class: "site-foot" }, credit(), h("p", {}, T("Unofficial student project")), h("p", {}, T("Free, no ads, no tracking."))));
   view.append(hero, wrap);
   draw();
-  refreshBooks().then(async (list) => { if (!list || gone) return; online = list; books = await db.getAll("books"); if (!gone) draw(); }).catch(() => {});
+  // The first visit starts without the list of online books. Until it is here, no book claims to need the reader's own file.
+  let pressed = false, release = null;
+  const down = () => { pressed = true; }, up = () => setTimeout(() => { pressed = false; release?.(); release = null; }, 350);
+  panel.addEventListener("pointerdown", down); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+  const getList = async () => {
+    for (let i = 0; i < 3 && !gone; i++) {
+      try { await refreshBooks(); failed = false; break; } catch (e) { failed = i === 2; if (!failed) await new Promise((ok) => setTimeout(ok, 1500)); }
+    }
+    const list = await knownBooks(), own = await db.getAll("books"), now = await listSeen(), ids = (l) => l.map((b) => b.id + "|" + (b.version || 0)).join();
+    if (!now) failed = true; // no internet
+    if (seen === now && !failed && JSON.stringify(list) === JSON.stringify(online) && ids(own) === ids(books)) return;
+    if (pressed) await new Promise((ok) => { release = ok; }); // never swap the covers under a finger, the tap would get lost
+    if (gone) return;
+    online = list; books = own; seen = now; draw();
+  };
+  const listed = getList();
+  /** A tap before the list is here: wait for it, then open the book right away. */
+  const openLater = async (c) => {
+    const here = location.hash;
+    busy(T("Opening the book…"));
+    await listed.catch(() => {});
+    busy(null);
+    if (gone || location.hash !== here) return;
+    const o = online.find((x) => schoolBook(x.catalogId) === c);
+    if (o) return openOnline(o);
+    toast(seen ? T("This book isn't online. Tap it again to add your own copy.") : T("The online books couldn't be loaded."), seen ? undefined : "error");
+  };
   const sel = tabs.querySelector('[aria-selected="true"]');
   tabs.scrollLeft = Math.max(0, sel.offsetLeft - 60);
 
@@ -436,7 +463,8 @@ async function renderLibrary() {
   window.addEventListener("dragleave", onLeave);
   window.addEventListener("drop", onDrop);
   cleanup = () => {
-    gone = true;
+    gone = true; release?.();
+    window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
     window.removeEventListener("dragover", onDrag);
     window.removeEventListener("dragleave", onLeave);
     window.removeEventListener("drop", onDrop);
@@ -448,11 +476,12 @@ function cover(b, size = "", wanted = false) {
   return h("span", { class: `cover ${size} ${langClass(b.lang)}` + (wanted ? " wanted" : ""), "aria-hidden": "true" },
     size ? initial : [h("span", { class: "cover-title", lang: b.lang }, b.title), h("span", { class: "cover-author" }, b.author || ""), h("span", { class: "lens" }, initial)]);
 }
-function schoolTile(c) {
-  const ready = !!c.bundled;
+/** `later` is set while nobody knows yet whether this book is online. */
+function schoolTile(c, later = null) {
+  const ready = !!c.bundled || !!later;
   return h("div", { class: "tile-book" },
-    h("button", { class: "tile-main", "aria-label": ready ? T("Read {0} by {1}", c.title, c.author) : T("Add your copy of {0} by {1}", c.title, c.author), onclick: () => (ready ? openBundled(c) : pickFiles(c.id)) },
-      cover(c, "", !ready), h("span", { class: "tile-state" }, ready ? T("Ready to read") : h("span", { class: "add" }, icon("plus"), T("Add copy")))),
+    h("button", { class: "tile-main", "aria-label": ready ? T("Read {0} by {1}", c.title, c.author) : T("Add your copy of {0} by {1}", c.title, c.author), onclick: () => (c.bundled ? openBundled(c) : later ? later() : pickFiles(c.id)) },
+      cover(c, "", !ready), h("span", { class: "tile-state" }, later && !c.bundled ? T("Loading…") : ready ? T("Ready to read") : h("span", { class: "add" }, icon("plus"), T("Add copy")))),
     c.note ? h("p", { class: "tile-note" }, T(c.note)) : null,
     c.words ? h("a", { class: "tile-link", href: "#/class/" + c.id }, T("Class words")) : null);
 }
@@ -1884,80 +1913,59 @@ async function renderStats() {
 }
 
 // ---------------------------------------------------------------- discover (Project Gutenberg)
-const discoverState = { q: "", lang: "de", results: null, error: null, next: null };
+const discoverState = { q: "", lang: "de" };
 
 async function renderDiscover() {
-  const wrap = h("div", { class: "wrap" });
-  const q = h("input", { type: "search", placeholder: T("Author or title, e.g. Kafka"), "aria-label": T("Search Project Gutenberg"), value: discoverState.q });
-  const lang = h("select", { "aria-label": T("Book language") }, Object.entries(LANG_NAMES).map(([k, v]) => h("option", { value: k, selected: k === discoverState.lang }, v)));
-  const results = h("div", { class: "results" });
-  const form = h("form", { class: "search-row", onsubmit: (e) => { e.preventDefault(); run(q.value.trim(), lang.value); } }, q, lang, h("button", { class: "btn primary", type: "submit" }, T("Search")));
-  const suggestions = ["Kafka", "Goethe", "Schiller", "Fontane", "Storm", "Grimm", "Heine", "Hoffmann"];
-  const chipRow = h("div", { class: "chips" }, h("span", { class: "fine" }, T("Try:")), suggestions.map((s) => h("button", { class: "chip-btn", type: "button", onclick: () => { q.value = s; lang.value = "de"; run(s, "de"); } }, s)));
-
-  wrap.append(
+  const mine = new Map((await db.getAll("books")).filter((b) => b.gutenbergId).map((b) => [b.gutenbergId, b.id]));
+  const q = h("input", { type: "search", placeholder: T("Author or title, e.g. Kafka"), "aria-label": T("Search Project Gutenberg"), value: discoverState.q, enterkeyhint: "search" });
+  const lang = h("select", { "aria-label": T("Book language") }, ["de", "en"].map((k) => h("option", { value: k, selected: k === discoverState.lang }, LANG_NAMES[k])));
+  const head = h("h2", { class: "shelf-title" }), results = h("div", { class: "results" });
+  const names = { de: ["Kafka", "Goethe", "Schiller", "Fontane", "Storm", "Grimm", "Heine", "Hoffmann"], en: ["Shakespeare", "Jane Austen", "Dickens", "Oscar Wilde", "Poe", "Sherlock Holmes", "Mark Twain"] };
+  const chips = h("div", { class: "chips" });
+  let wait = 0, turn = 0;
+  const form = h("form", { class: "search-row", onsubmit: (e) => { e.preventDefault(); q.blur(); run(); } }, q, lang);
+  q.addEventListener("input", () => { clearTimeout(wait); wait = setTimeout(run, 150); });
+  lang.addEventListener("change", () => run());
+  view.append(h("div", { class: "wrap" },
     h("div", { class: "head-row" }, h("div", {}, h("h1", {}, T("Free books")), h("p", { class: "lede" }, T("Public-domain classics from Project Gutenberg. They go into the Other tab, or to a grade if they're on a school list.")))),
-    form, chipRow, results,
-    h("p", { class: "fine" }, T("Project Gutenberg books are free and public domain in the USA. Check the rules in your country before downloading.")));
-  view.append(wrap);
+    form, chips, head, results,
+    h("p", { class: "fine" }, T("Project Gutenberg books are free and public domain in the USA. Check the rules in your country before downloading."))));
 
-  async function run(query, language) {
-    discoverState.q = query;
-    discoverState.lang = language;
-    results.textContent = "";
-    results.append(h("p", { class: "loading" }, T("Searching…")));
+  async function read(it) {
+    const here = location.hash;
+    if (mine.has(it.id)) { location.hash = "#/read/" + encodeURIComponent(mine.get(it.id)); return; }
+    busy(T("Opening the book…"));
     try {
-      const data = await searchGutenberg(query, language);
-      discoverState.results = data.results || [];
-      draw();
-    } catch (e) {
-      results.textContent = "";
-      const url = `https://www.gutenberg.org/ebooks/search/?query=${encodeURIComponent(query)}`;
-      results.append(h("div", { class: "card pad" },
-        h("p", {}, T("Couldn't reach the Gutenberg catalog right now.")),
-        h("p", {}, T("You can search on "), h("a", { href: url, target: "_blank", rel: "noopener" }, "gutenberg.org"), T(", download the EPUB, then import it in your Library."))));
-    }
+      const raw = await fetchClassic(it);
+      const id = await saveNewBook(finalizeBook({ ...raw, title: it.title, author: it.author, lang: it.lang }), { source: "gutenberg", gutenbergId: it.id, catalogId: undefined });
+      mine.set(it.id, id);
+      if (location.hash === here) location.hash = "#/read/" + encodeURIComponent(id);
+    } catch (e) { console.error(e); toast(e.name === "QuotaExceededError" ? T("There isn't enough free storage on this device.") : e.message, "error"); } finally { busy(null); }
   }
-  function draw() {
+  const row = (it) => h("article", { class: "result card" }, cover(it, "tiny"),
+    h("div", { class: "result-body" }, h("h3", { lang: it.lang }, it.title), it.author ? h("p", { class: "book-author" }, it.author) : null),
+    h("button", { class: "btn small" + (mine.has(it.id) ? "" : " primary"), "aria-label": T("Read {0} by {1}", it.title, it.author), onclick: () => read(it) }, mine.has(it.id) ? T("Continue") : T("Read it")));
+  async function run() {
+    const me = ++turn, query = q.value.trim(), language = lang.value;
+    Object.assign(discoverState, { q: query, lang: language });
+    chips.replaceChildren(h("span", { class: "fine" }, T("Try:")), ...names[language].map((s) => h("button", { class: "chip-btn", type: "button", onclick: () => { q.value = s; run(); } }, s)));
+    const slow = setTimeout(() => { if (me === turn) results.replaceChildren(h("p", { class: "loading" }, T("Searching…"))); }, 250);
+    let list = null;
+    try { list = await loadList(language); } catch (e) { /* shown below */ }
+    clearTimeout(slow);
+    if (me !== turn) return;
+    if (!list) { head.textContent = ""; results.replaceChildren(h("p", { class: "error" }, T("The list of books couldn't be loaded. Check your connection.")), h("button", { class: "btn", onclick: run }, T("Try again"))); return; }
+    const items = query ? search(list, query) : PICKS[language].map((id) => list.find((b) => b.id === id)).filter(Boolean);
+    head.textContent = query ? T(items.length === 1 ? T("{0} book") : T("{0} books"), items.length.toLocaleString(locale())) : T("Popular at school");
     results.textContent = "";
-    const items = discoverState.results || [];
-    if (!items.length) { results.append(h("p", { class: "fine" }, T("No books found. Try another spelling or language."))); return; }
-    for (const it of items.slice(0, 32)) {
-      const authors = (it.authors || []).map((a) => a.name).join("; ");
-      const status = h("p", { class: "fine status" });
-      const add = h("button", { class: "btn small primary" }, T("Add to library"));
-      add.addEventListener("click", async () => {
-        add.disabled = true;
-        status.textContent = T("Downloading…");
-        try {
-          const raw = await fetchGutenbergBook(it, (m) => { status.textContent = m; });
-          raw.title = raw.title || it.title;
-          raw.author = raw.author || authors;
-          raw.lang = raw.lang || (it.languages || [])[0];
-          const book = finalizeBook(raw);
-          const id = await saveNewBook(book, { source: "gutenberg", gutenbergId: it.id, catalogId: undefined });
-          status.textContent = "";
-          status.append(T("Added. "), h("a", { href: "#/read/" + encodeURIComponent(id) }, T("Start reading")));
-          add.textContent = T("Added");
-        } catch (e) {
-          add.disabled = false;
-          status.textContent = "";
-          if (e.fallback) {
-            status.append(T("Your browser couldn't download it directly. "), h("a", { href: e.fallback, target: "_blank", rel: "noopener" }, T("Get the EPUB on Gutenberg")), T(", then import it in your Library."));
-          } else status.textContent = e.message;
-        }
-      });
-      results.append(h("article", { class: "result card" },
-        cover({ title: it.title, lang: it.languages?.[0] }, "tiny"),
-        h("div", { class: "result-body" },
-          h("h3", {}, it.title),
-          authors ? h("p", { class: "book-author" }, authors) : null,
-          h("p", { class: "fine" }, T("{0} · {1} downloads", (it.languages || []).map((l) => LANG_NAMES[l] || l).join(", "), Number(it.download_count || 0).toLocaleString(locale()))),
-          status),
-        add));
-    }
+    if (!items.length) { results.append(h("p", {}, T("No books found. Try another spelling or language."))); return; }
+    const more = (from) => {
+      results.append(...items.slice(from, from + 30).map(row));
+      if (items.length > from + 30) { const b = h("button", { class: "btn", onclick: () => { b.remove(); more(from + 30); } }, T("Show more")); results.append(b); }
+    };
+    more(0);
   }
-  if (discoverState.results) draw();
+  await run();
 }
 
 // ---------------------------------------------------------------- settings
@@ -2081,6 +2089,7 @@ function sizeSlider() {
 // ---------------------------------------------------------------- start
 window.addEventListener("hashchange", route);
 (async function start() {
+  refreshBooks().catch(() => {}); // early, so the shelf is complete as soon as possible
   await Promise.all([loadSettings(), loadCatalog()]);
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     const sw = navigator.serviceWorker;

@@ -57,7 +57,7 @@ function normalizeLang(code) {
   return /^[a-z]{2}$/.test(c) ? c : null;
 }
 
-function stripGutenbergBoilerplate(blocks) {
+export function stripGutenbergBoilerplate(blocks) {
   const startIdx = blocks.findIndex((b) => /\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG/i.test(b.s));
   if (startIdx >= 0) blocks = blocks.slice(startIdx + 1);
   const endIdx = blocks.findIndex((b) => /\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG/i.test(b.s));

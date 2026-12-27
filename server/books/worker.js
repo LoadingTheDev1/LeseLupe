@@ -80,6 +80,17 @@ export default {
         return p ? reply(200, p) : reply(404, { error: "gone" });
       }
 
+      // A free classic. Project Gutenberg doesn't allow downloads from other websites, so the file is passed on from here. Only its own book numbers work.
+      const classic = path.match(/^\/classic\/([1-9]\d{0,5})$/)?.[1];
+      if (req.method === "GET" && classic) {
+        if (!(await env.TRANSLATE.limit({ key: "classic" + (req.headers.get("CF-Connecting-IP") || "none") })).success) return reply(429, { error: "limit" });
+        for (const url of [`https://www.gutenberg.org/cache/epub/${classic}/pg${classic}.epub`, `https://www.gutenberg.org/ebooks/${classic}.epub.noimages`]) {
+          const r = await fetch(url, { cf: { cacheEverything: true, cacheTtl: 604800 } });
+          if (r.ok && /epub/.test(r.headers.get("Content-Type") || "")) return new Response(r.body, { headers: { ...head, "Content-Type": "application/epub+zip", "Cache-Control": "public, max-age=604800" } });
+        }
+        return reply(502, { error: "server" });
+      }
+
       if (req.method === "POST" && path === "/translate") return reply(...await translate(env, req));
 
       // From here on: the admin only.

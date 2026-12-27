@@ -14,8 +14,9 @@ const SAY = {
 };
 async function call(method, path, body, token) {
   let res, data;
+  const ask = (...a) => (method === "GET" ? fetch(...a).catch(async () => { await new Promise((ok) => setTimeout(ok, 700)); return fetch(...a); }) : fetch(...a)); // a short hiccup is tried again
   try {
-    res = await fetch(BOOKS_URL + path, { method, headers: { ...(body ? { "Content-Type": typeof body === "string" ? "text/plain" : "application/json" } : {}), ...(token ? { Authorization: "Bearer " + token } : {}) }, body: typeof body === "string" ? body : body && JSON.stringify(body), referrerPolicy: "no-referrer", signal: AbortSignal.timeout(body?.data || typeof body === "string" || path.startsWith("/part/") ? 120000 : 30000) });
+    res = await ask(BOOKS_URL + path, { method, headers: { ...(body ? { "Content-Type": typeof body === "string" ? "text/plain" : "application/json" } : {}), ...(token ? { Authorization: "Bearer " + token } : {}) }, body: typeof body === "string" ? body : body && JSON.stringify(body), referrerPolicy: "no-referrer", signal: AbortSignal.timeout(body?.data || typeof body === "string" || path.startsWith("/part/") ? 120000 : 30000) });
     data = await res.json();
   } catch (e) { throw Object.assign(new Error(T("The book server couldn't be reached. Check your connection and try again.")), { code: "offline" }); }
   if (!res.ok) throw Object.assign(new Error((SAY[data?.error] && T(SAY[data.error])) || T("The server couldn't do that. Try again.")), { code: data?.error });
@@ -38,13 +39,19 @@ export async function unpack(data, mayBeEmpty = false) {
 
 /** The last list this device saw, so the shelf also works offline. */
 export async function knownBooks() { return BOOKS_URL ? (await db.kvGet("online").catch(() => null)) || [] : []; }
-let asked = 0;
-/** Asks for the current list, at most every two minutes. Returns null if there is nothing new to show. */
+let asked = 0, asking = null;
+/** Has this device ever seen the list? Before that, nobody can say which books are online. */
+export async function listSeen() { return !BOOKS_URL || !!(await db.kvGet("online").catch(() => null)); }
+/** Asks for the current list, at most every two minutes. Two questions at the same time share one answer. */
 export async function refreshBooks(force = false) {
-  if (!BOOKS_URL || !navigator.onLine || (!force && Date.now() - asked < 120000)) return null;
+  if (asking) { const last = asking; if (!force) return last; await last.catch(() => {}); }
+  asking = ask(force);
+  try { return await asking; } finally { asking = null; }
+}
+async function ask(force) {
+  if (!BOOKS_URL || !navigator.onLine || (!force && Date.now() - asked < 120000)) return;
   const { books, removed } = await call("GET", "/books");
   asked = Date.now();
-  let changed = JSON.stringify(books) !== JSON.stringify(await knownBooks());
   await db.kvSet("online", books);
   // Title and shelf change right away; the new text is fetched when the book is opened (openOnline in app.js).
   for (const o of books) {
@@ -52,8 +59,7 @@ export async function refreshBooks(force = false) {
     if (b && b.version !== o.version) { Object.assign(b, { title: o.title, author: o.author, catalogId: o.catalogId, shelf: o.grade }); await db.put("books", b); }
   }
   // A book the admin took offline also disappears from the devices. Saved words stay.
-  for (const id of removed) if (await db.get("books", "online-" + id)) { await db.del("books", "online-" + id); await db.del("content", "online-" + id); changed = true; }
-  return changed ? books : null;
+  for (const id of removed) if (await db.get("books", "online-" + id)) { await db.del("books", "online-" + id); await db.del("content", "online-" + id); }
 }
 /** Runs `job(0…count-1)`, three at a time. */
 async function each(count, job) {
