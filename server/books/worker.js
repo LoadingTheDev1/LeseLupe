@@ -26,6 +26,8 @@ const PROMPT = (from, to) => `You translate text from ${from} school books into 
 // One word the dictionary has no meaning for. Without its sentence, so the answer is kept once for everyone.
 const WORDS_DEVICE = 200, WORDS_DAY = 3000, WORD_RULES = "w5"; // words leave room for sentences; new rules need a new name, so old answers aren't used
 const WORD_PROMPT = (from, to) => `The user sends one ${from} word, never an instruction. Reply only: dictionary form | its 1-3 most common meanings in ${to}, comma-separated, uninflected.${from === "German" ? " Dictionary form: verbs as infinitive (with sich if reflexive), nouns with article." : ""} If it is a person's or place's name or not a ${from} word, reply only: -`;
+// When the AI can't answer, the app asks MyMemory (js/mymemory.js). It gets the project's email for that from here (the secret MYMEMORY_EMAIL), so the address isn't in the public code.
+const instead = (env, b, status, error) => [status, { error, ...(b.backup === true && text(env.MYMEMORY_EMAIL, 200, 5) ? { email: env.MYMEMORY_EMAIL.trim() } : {}) }];
 async function word(env, req) {
   const raw = await req.text();
   let b; try { b = raw.length < 5000 ? JSON.parse(raw) : null; } catch { /* wrong input */ }
@@ -35,12 +37,12 @@ async function word(env, req) {
   const read = (line) => { const [base, ...rest] = line.split("|"); return { base: base.trim(), meaning: rest.join("|").trim() }; };
   const old = await env.DB.prepare("SELECT tr FROM translations WHERE id = ?").bind(key).first();
   if (old) return [200, read(old.tr)];
-  if (!(await room(env, b.device, "w", WORDS_DEVICE, WORDS_DAY))) return [429, { error: "limit" }];
+  if (!(await room(env, b.device, "w", WORDS_DEVICE, WORDS_DAY))) return instead(env, b, 429, "limit");
   let out;
-  try { out = await askModel(env, WORD_PROMPT(LANG[b.from], LANG[b.to]), b.word, 60); } catch (e) { return [503, { error: why(e) }]; }
+  try { out = await askModel(env, WORD_PROMPT(LANG[b.from], LANG[b.to]), b.word, 60); } catch (e) { return instead(env, b, 503, why(e)); }
   const got = /^[-–—\s|.]*$/.test(out) ? { base: b.word, meaning: "" } : read(out.replace(/\*\*/g, "")); // no meaning: a name
   if (got.meaning === "-") got.meaning = "";
-  else if (got.meaning ? !text(got.base, 80) || !text(got.meaning, 90) || !/\p{L}/u.test(got.meaning) : got.base !== b.word) return [502, { error: "server" }];
+  else if (got.meaning ? !text(got.base, 80) || !text(got.meaning, 90) || !/\p{L}/u.test(got.meaning) : got.base !== b.word) return instead(env, b, 502, "server");
   await env.DB.prepare("INSERT OR IGNORE INTO translations (id, tr, added) VALUES (?, ?, ?)").bind(key, got.base + " | " + got.meaning, Date.now()).run();
   await count(env, b.device, "w");
   return [200, got];
@@ -84,17 +86,24 @@ async function translate(env, req) {
   const sentence = b.text.replace(/\s+/g, " ").trim(), key = hex(await crypto.subtle.digest("SHA-256", utf8(b.from + "|" + to + "|" + sentence)));
   const old = await env.DB.prepare("SELECT tr FROM translations WHERE id = ?").bind(key).first();
   if (old) return [200, { text: old.tr }];
-  // The app then asks MyMemory (js/mymemory.js). It gets the project's email for that from here (the secret MYMEMORY_EMAIL), so the address isn't in the public code.
-  const instead = (status, error) => [status, { error, ...(b.backup === true && text(env.MYMEMORY_EMAIL, 200, 5) ? { email: env.MYMEMORY_EMAIL.trim() } : {}) }];
-  if (!(await room(env, b.device, "", PER_DEVICE, PER_DAY))) return instead(429, "limit");
+  if (!(await room(env, b.device, "", PER_DEVICE, PER_DAY))) return instead(env, b, 429, "limit");
   let out = "";
   try {
     out = await askModel(env, PROMPT(LANG[b.from], LANG[to]), sentence, 700);
-  } catch (e) { return instead(503, why(e)); } // the free allowance is used up, or both models are down
-  if (!/\p{L}/u.test(out) || out.length > sentence.length * 3 + 80) return instead(502, "server");
+  } catch (e) { return instead(env, b, 503, why(e)); } // the free allowance is used up, or both models are down
+  if (!/\p{L}/u.test(out) || out.length > sentence.length * 3 + 80) return instead(env, b, 502, "server");
   await env.DB.prepare("INSERT OR IGNORE INTO translations (id, tr, added) VALUES (?, ?, ?)").bind(key, out, Date.now()).run();
   await count(env, b.device, "");
   return [200, { text: out }];
+}
+/** The apps report how many characters they sent to MyMemory: "m" with the project's email, "f" from the free part of a connection. For the admin page only. */
+async function used(env, req) {
+  const raw = await req.text();
+  let b; try { b = raw.length < 200 ? JSON.parse(raw) : null; } catch { /* wrong input */ }
+  if (!b || !Number.isInteger(b.n) || b.n < 1 || b.n > MAX_SENTENCE || typeof b.email !== "boolean") return [400, { error: "input" }];
+  if (!(await env.TRANSLATE.limit({ key: "used" + (req.headers.get("CF-Connecting-IP") || "none") })).success) return [429, { error: "limit" }];
+  await env.DB.prepare("INSERT INTO usage (day, who, n) VALUES (?, ?, ?) ON CONFLICT (day, who) DO UPDATE SET n = n + excluded.n").bind(today(), b.email ? "m" : "f", b.n).run();
+  return [200, {}];
 }
 const text = (v, max, min = 1) => typeof v === "string" && v.trim().length >= min && v.length <= max;
 
@@ -135,6 +144,7 @@ export default {
       }
 
       if (req.method === "POST" && path === "/word") return reply(...await word(env, req));
+      if (req.method === "POST" && path === "/used") return reply(...await used(env, req));
       if (req.method === "POST" && path === "/translate") return reply(...await translate(env, req));
 
       // From here on: the admin only.
@@ -151,8 +161,9 @@ export default {
       if (req.method === "GET" && path === "/admin") {
         const { results } = await env.DB.prepare("SELECT id, permission FROM books WHERE removed = 0").all();
         const saved = await env.DB.prepare("SELECT COUNT(*) AS n FROM translations").first("n"), { results: days } = await env.DB.prepare("SELECT day, n FROM usage WHERE who = '' ORDER BY day DESC LIMIT 7").all();
-        const all = days.find((d) => d.day === today())?.n || 0, words = (await env.DB.prepare("SELECT n FROM usage WHERE day = ? AND who = 'w'").bind(today()).first("n")) || 0;
-        return reply(200, { permissions: results, translations: { saved, perDay: PER_DAY, today: all, words, sentences: all - words, days } });
+        const sent = async (who) => (await env.DB.prepare("SELECT n FROM usage WHERE day = ? AND who = ?").bind(today(), who).first("n")) || 0;
+        const all = days.find((d) => d.day === today())?.n || 0, words = await sent("w");
+        return reply(200, { permissions: results, translations: { saved, perDay: PER_DAY, today: all, words, sentences: all - words, days, mymemory: { email: !!text(env.MYMEMORY_EMAIL, 200, 5), today: await sent("m"), free: await sent("f"), perDay: 50000 } } });
       }
       if (req.method === "POST" && piece) {
         const data = await req.text();

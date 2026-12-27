@@ -11,6 +11,7 @@ const RUN = [
   [/^SELECT n FROM usage WHERE day = \? AND who = \?$/, ([day, who]) => [row(day, who)].filter(Boolean)],
   [/^SELECT n FROM usage WHERE day = \? AND who = 'w'$/, ([day]) => [row(day, "w")].filter(Boolean)],
   [/^INSERT INTO usage .* ON CONFLICT \(day, who\) DO UPDATE SET n = n \+ 1 RETURNING n$/, ([day, who]) => { let u = row(day, who); if (u) u.n++; else usage.push(u = { day, who, n: 1 }); return [{ n: u.n }]; }],
+  [/^INSERT INTO usage \(day, who, n\) VALUES \(\?, \?, \?\) ON CONFLICT \(day, who\) DO UPDATE SET n = n \+ excluded\.n$/, ([day, who, n]) => { const u = row(day, who); if (u) u.n += n; else usage.push({ day, who, n }); return []; }],
   [/^DELETE FROM usage WHERE day < \? AND who <> ''$/, ([day]) => { usage.splice(0, usage.length, ...usage.filter((u) => !(u.day < day && u.who))); return []; }],
   [/^SELECT day, n FROM usage WHERE who = ''/, () => usage.filter((u) => !u.who)],
   [/FROM (permissions|books)/, () => []],
@@ -66,4 +67,13 @@ assert.deepEqual(await post("/translate", { ...ask, backup: true }), [503, { err
 answer = "O hi\u00e7 gelmedi."; assert.deepEqual(await post("/translate", { ...ask, backup: true }), [200, { text: answer }]);
 usage.filter((u) => u.who.length === 16).forEach((u) => { u.n = 150; }); // this device has used up its share of the AI
 assert.deepEqual(await post("/translate", { ...ask, text: "Er kam selten.", backup: true }), [429, { error: "limit", email: "test@example.com" }]);
+assert.deepEqual(await post("/word", { ...w, word: "gar", device: crypto.randomUUID() }), [200, { base: "O hi\u00e7 gelmedi.", meaning: "" }].map((x, i) => (i ? { error: "server" } : 502))); // not in the form asked for
+assert.deepEqual(await post("/word", { ...w, word: "gar", device: crypto.randomUUID(), backup: true }), [502, { error: "server", email: "test@example.com" }]);
+
+// The apps report what they sent to MyMemory, for the admin page.
+const total = count("");
+for (const [n, email] of [[40, false], [25, true], [35, true]]) assert.deepEqual(await post("/used", { n, email }), [200, {}]);
+for (const bad of [{}, { n: 0, email: true }, { n: 1.5, email: true }, { n: 5000, email: true }, { n: "9", email: true }, { n: 9 }]) assert.equal((await post("/used", bad))[0], 400, JSON.stringify(bad));
+const now = (await (await worker.fetch(new Request("https://x.test/admin", { headers: { Origin: "http://localhost:1", Authorization: "Bearer " + token } }), env)).json()).translations;
+assert.deepEqual(now.mymemory, { email: true, today: 60, free: 40, perDay: 50000 }); assert.equal(now.today, total); // apart from the AI's count
 console.log("usage: all passed");

@@ -9,7 +9,7 @@
 import { T } from "./i18n.js";
 import * as db from "./db.js";
 import * as engine from "./engine.js";
-import { translateOnline, wordOnline, BOOKS_URL } from "./online.js";
+import { translateOnline, wordOnline, countMyMemory, BOOKS_URL } from "./online.js";
 import { askMyMemory } from "./mymemory.js";
 import { sentenceKey } from "./text.js";
 import { EN_IRREGULAR } from "./lemma.js";
@@ -106,8 +106,9 @@ export async function readyTranslation(text, src, tgt, file) {
   return (await db.get("cache", `ai1|${src}|${tgt}|${sentenceKey(text)}`).catch(() => null))?.v || null;
 }
 
-/** What a word means, from the AI, for words the dictionary has nothing for: {base, meaning}, with an empty meaning for a name. Null when the AI isn't available. */
-export async function explainWord(word, src, tgt, still = () => true) {
+/** What a word means, for words the dictionary has nothing for: {base, meaning}, with an empty meaning for a name. MyMemory
+ * steps in for the AI, then `by` says so; with `onlyAI` it doesn't. Null when nobody has an answer. */
+export async function explainWord(word, src, tgt, still = () => true, onlyAI = false) {
   if (!cloudFits(src, tgt)) return null;
   const key = `aw2|${src}|${tgt}|${word}`, hit = await db.get("cache", key).catch(() => null);
   if (hit) return hit.v;
@@ -119,7 +120,17 @@ export async function explainWord(word, src, tgt, still = () => true) {
     limited = false;
     db.put("cache", { k: key, v, t: Date.now() }).catch(() => {});
     return v;
-  } catch (e) { noteLimit(e); return null; }
+  } catch (e) {
+    noteLimit(e);
+    if (onlyAI) return null;
+    const mine = `mw1|${src}|${tgt}|${word}`, old = await db.get("cache", mine).catch(() => null);
+    if (old) return old.v;
+    const out = (await byMyMemory(word, src, tgt, e.email))?.replace(/[.!]$/, "") || "";
+    if (!out || out.toLowerCase() === word.toLowerCase() || out.split(" ").length > 6) return null; // it repeats names and words it doesn't know
+    const v = { base: word, meaning: /^\p{Lu}\p{Ll}/u.test(out) ? out[0].toLocaleLowerCase(tgt) + out.slice(1) : out, by: "mymemory" };
+    db.put("cache", { k: mine, v, t: Date.now() }).catch(() => {});
+    return v;
+  }
 }
 
 // MyMemory gives every internet connection 5,000 free characters a day. After that, mostly on the school's Wi-Fi, the project's
@@ -127,11 +138,13 @@ export async function explainWord(word, src, tgt, still = () => true) {
 const EMAIL_SHARE = 5000;
 let freeFrom = 0; // when to try without the email again: the device may be on another connection by then
 async function byMyMemory(text, src, tgt, email) {
-  if (Date.now() >= freeFrom) try { return await askMyMemory(text, src, tgt); } catch (e) { if (e.code !== "limit") return null; freeFrom = Date.now() + 1800000; }
+  if (Date.now() >= freeFrom) try { const out = await askMyMemory(text, src, tgt); countMyMemory(text.length, false); return out; } catch (e) { if (e.code !== "limit") return null; freeFrom = Date.now() + 1800000; }
   const day = "mm-" + new Date().toISOString().slice(0, 10), used = (await db.kvGet(day, 0).catch(() => 0)) || 0;
   if (!email || used + text.length > EMAIL_SHARE) return null;
   db.kvSet(day, used + text.length).catch(() => {});
-  return askMyMemory(text, src, tgt, email).catch(() => null);
+  const out = await askMyMemory(text, src, tgt, email).catch(() => undefined);
+  if (out !== undefined) countMyMemory(text.length, true);
+  return out || null;
 }
 export async function translate(text, src, tgt, { download = false, file = null, local = false } = {}) {
   text = text.trim();

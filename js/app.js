@@ -167,7 +167,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v53"; // the same as VERSION in sw.js
+const APP = "leselupe-v54"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1324,7 +1324,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     const ask = !found ? word : ["separable", "compound"].includes(found.kind) ? found.lemma : /^\p{Lu}/u.test(word) && /^\p{Ll}/u.test(found.lemma) ? word[0].toLowerCase() + word.slice(1) : word;
     const box = h("div", { class: "doubt" }), btn = h("button", { class: "linklike", type: "button", onclick: async () => {
       box.replaceChildren(h("p", { class: "loading" }, T("Asking the AI…"))); placeSheet(rect);
-      const r = await explainWord(ask, src, tgt, () => token === lookupToken);
+      const r = await explainWord(ask, src, tgt, () => token === lookupToken, true);
       if (token !== lookupToken) return;
       if (!r) box.replaceChildren(h("p", { class: "fine" }, aiLimited() && navigator.onLine ? T("Today's AI limit is used up. Try again later.") : T("The AI can't be reached right now. Try again later.")));
       else if (!r.meaning) box.replaceChildren(h("p", { class: "fine" }, T("The AI doesn't know a better meaning. It may be a name.")));
@@ -1353,7 +1353,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
       info = await explainWord(base, src, tgt, () => token === lookupToken);
       if (token !== lookupToken) return;
       line?.remove();
-      if (!info && line && aiLimited()) addNote(T("Today's AI limit is used up, so this is only the dictionary"));
+      if (!info && line && aiLimited() && !found?.partsTr) addNote(T("Today's AI limit is used up, so this is only the dictionary"));
     }
     if (info?.meaning) {
       entry.tr = info.meaning;
@@ -1365,8 +1365,9 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
         if (entry.lemma) mainEl.append(h("p", { class: "lemma" }, T("Base form: "), h("b", { lang: src }, info.base)));
         guessed = false;
       }
+      if (info.by) guessed = true;
       mainEl.append(h("p", { class: "main-tr", lang: tgt }, info.meaning));
-      addNote(engineNote("ai")); fromAI = true;
+      addNote(engineNote(info.by ? "online" : "ai")); fromAI = !info.by;
     } else {
       // The small model invents words, so it is only asked when nothing else has an answer.
       if (!defs.length && !info) {
@@ -1377,6 +1378,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
       }
       if (token !== lookupToken) return;
       if (r) { entry.tr = r.text; guessed = true; mainEl.append(h("p", { class: "main-tr", lang: tgt }, r.text)); addNote(engineNote(r.engine)); }
+      else if (tgt === "tr" && found?.partsTr) { entry.tr = found.partsTr; mainEl.append(h("p", { class: "main-tr", lang: "tr" }, entry.tr)); }
       else if (defs.length) entry.tr = defs[0];
       else if (failed && !navigator.onLine) mainEl.append(h("p", { class: "err" }, T("This part of the dictionary isn't on your device yet. Connect once, or download everything in Settings.")));
       else mainEl.append(h("p", {}, T("Not in the dictionary. It may be a name.")), err instanceof NeedsDownload ? h("p", { class: "fine" }, T("Translating the whole sentence can help.")) : "");

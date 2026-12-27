@@ -84,7 +84,9 @@ export async function fetchBook(id, onProgress = () => {}) {
 /** A sentence in Turkish or English from the server. Fails quickly, so another translator can take over; the error then has the `email` for MyMemory. */
 export async function translateOnline(text, from, to) { return (await askServer("/translate", { text, from, to, backup: true })).text; }
 /** What a word means: {base, meaning}. Only the word is sent. */
-export async function wordOnline(word, from, to) { return askServer("/word", { word, from, to }, "base"); }
+export async function wordOnline(word, from, to) { return askServer("/word", { word, from, to, backup: true }, "base"); }
+/** For the admin page: how many characters went to MyMemory, with the project's email or without. Nothing else is sent. */
+export const countMyMemory = (n, email) => { fetch(BOOKS_URL + "/used", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ n, email }), keepalive: true }).catch(() => {}); };
 async function askServer(path, body, wants = "text") {
   let device = await db.kvGet("device").catch(() => null);
   if (!device) { device = crypto.randomUUID(); await db.kvSet("device", device).catch(() => {}); } // only for the daily limit; not kept with the sentence

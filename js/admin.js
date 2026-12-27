@@ -45,7 +45,12 @@ export async function renderAdmin(ui) {
       h("p", {}, T("{0} sentences, {1} single words", n(tr.sentences ?? tr.today - (tr.words || 0)), n(tr.words || 0))),
       h("div", { class: "bar" }, h("span", { style: { width: Math.min(100, (100 * tr.today) / tr.perDay) + "%" } })),
       h("p", {}, T("Resets at {0}, in {1}", reset.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }), left)),
-      h("p", { class: "fine" }, T("{0} words and sentences saved in total. Saved ones don't count again, and the books built into the app (Emilia Galotti, Der zerbrochene Krug) aren't counted here.", n(tr.saved))));
+      h("p", { class: "fine" }, T("{0} words and sentences saved in total. Saved ones don't count again, and the books built into the app (Emilia Galotti, Der zerbrochene Krug) aren't counted here.", n(tr.saved))),
+      tr.mymemory ? [h("h2", { class: "shelf-title" }, T("MyMemory (when the AI can't answer)")),
+        h("p", {}, h("strong", {}, T("{0} of {1}", n(tr.mymemory.today), n(tr.mymemory.perDay))), T(" characters used today with the project's email")),
+        h("div", { class: "bar" }, h("span", { style: { width: Math.min(100, (100 * tr.mymemory.today) / tr.mymemory.perDay) + "%" } })),
+        h("p", {}, T("{0} more characters came from the free part of each connection, which is used up first.", n(tr.mymemory.free))),
+        h("p", { class: "fine" }, T("The apps count this themselves, so it's only roughly right. It starts again at the same time as above."))] : null);
   }
 
   // Every book of one grade: the school list first, then other books the admin added to it.

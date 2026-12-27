@@ -222,7 +222,13 @@ export async function toTurkish(word, lang) {
   // "Als", "Wenn" and "ABER" are the little words, only at the start of a sentence or in a heading. For words in -n the capital counts: "das Essen".
   const small = lang === "de" && !DE_TR.has(word) && upper(word) && !/n$/.test(word) ? DE_TR.get(lower(word, "de")) : null;
   if (small) return small;
-  if (lang === "de") return DE_TR.get(word) || tidyGerman(word, await raw("de-tr", lower(word, "de")));
+  if (lang === "de") {
+    const own = DE_TR.get(word) || tidyGerman(word, await raw("de-tr", lower(word, "de")));
+    if (own.length || word.length < 6) return own;
+    // A word without an entry, with an ending: "des Kommissärs", "verschmierter".
+    for (const bare of [word.replace(/s$/, ""), word.replace(/e[nmrs]?$/, ""), word.replace(/n$/, "")]) if (bare !== word && DE_TR.has(bare)) return DE_TR.get(bare);
+    return own;
+  }
   return lang === "en" ? (await englishTurkish(word)).list : [];
 }
 // FreeDict has scraps in the German list ("e deniz", "ve -so weiter vesaire") and keeps "der Regen" and "regen" in one entry.
@@ -316,6 +322,11 @@ export async function lookup(word, lang, sentence = "", at = null) {
   }
   if (lang !== "de") return null;
 
+  // Plays print their speakers in capitals: "BAHNHOFSVORSTAND" is "Bahnhofsvorstand", but "NATO" is a word of its own.
+  if (/^\p{Lu}{4,}$/u.test(word) && !(await exact(word, "de"))?.entries.some((e) => e.word === word)) {
+    const plain = await lookup(word[0] + word.slice(1).toLowerCase(), lang, sentence, at ?? Math.max(0, sentence.indexOf(word)));
+    if (plain) return { ...plain, kind: plain.kind === "exact" ? "form" : plain.kind };
+  }
   const sep = sentence ? await separable(word, sentence, at) : null;
   if (sep) return { lemma: sep.lemma, entries: sep.entries, kind: "separable", uncertain: true, others: [], parts: sep.parts };
 
@@ -390,8 +401,41 @@ export async function lookup(word, lang, sentence = "", at = null) {
       if (e.length) return { lemma: p + v, entries: e, kind: "form", uncertain: true, others: [] };
     }
   }
+  const way = await directed(word, first);
+  if (way) return way;
+  if (/^\p{Lu}\p{Ll}{4,}[^s\W]s$/u.test(word)) { // "des Kommissärs"
+    const bare = await exact(word.replace(/e?s$/, ""), "de") || await exact(word.slice(0, -1), "de"), nouns = bare?.entries.filter((e) => e.pos === "noun" && upper(e.word)) || [];
+    if (nouns.length) return { lemma: nouns[0].word, entries: nouns, kind: "form", uncertain: true, others: [] };
+  }
   const c = await compound(word);
-  if (c) return { lemma: c.whole, entries: c.head.entries, kind: "compound", uncertain: true, others: [], parts: c.parts };
+  if (c) {
+    const tr = []; // "istasyon + şef" helps when nothing better is known
+    for (const p of c.parts) tr.push((await toTurkish(p.lemma, "de"))[0]);
+    return { lemma: c.whole, entries: c.head.entries, kind: "compound", uncertain: !DE_TR.has(c.whole), others: [], parts: c.parts, partsTr: tr.every(Boolean) ? tr.join(" + ") : "" };
+  }
+  return null;
+}
+
+// Verbs with a direction in front are made up freely and rarely in a dictionary: "hinunterrollen", "herabgefallene", "zurückzufliegen".
+const WAYS = Object.entries({ hinunter: ["aşağı", "down"], herunter: ["aşağı", "down"], runter: ["aşağı", "down"], hinab: ["aşağı", "down"], herab: ["aşağı", "down"], hinauf: ["yukarı", "up"], herauf: ["yukarı", "up"], rauf: ["yukarı", "up"],
+  hinaus: ["dışarı", "out"], heraus: ["dışarı", "out"], raus: ["dışarı", "out"], hinein: ["içeri", "in"], herein: ["içeri", "in"], rein: ["içeri", "in"], hinüber: ["karşıya", "across"], herüber: ["bu tarafa", "over here"], rüber: ["karşıya", "across"],
+  zurück: ["geri", "back"], herum: ["etrafta", "around"], umher: ["etrafta", "around"], rum: ["etrafta", "around"], hinterher: ["arkasından", "after"], vorbei: ["yanından", "past"], vorüber: ["yanından", "past"], davon: ["uzağa", "away"], entgegen: ["karşısına", "towards"], zusammen: ["birlikte", "together"], weiter: ["", "to continue"] });
+async function directed(word, first) {
+  if (upper(word) && !first) return null;
+  const w = word.toLowerCase();
+  for (const [p, [tr, en]] of WAYS) {
+    if (!w.startsWith(p) || w.length < p.length + 4) continue;
+    const rest = w.slice(p.length), forms = [rest, rest.replace(/^zu(?=\p{L}{4,}n$)/u, ""), rest.replace(/e[nmrs]?$/, ""), rest.replace(/(?<=nd)e[nmrs]?$|d(e[nmrs]?)?$/, "")];
+    const verbs = new Set();
+    for (const f of new Set(forms)) for (const v of await verbLemmas(f, "de")) verbs.add(v);
+    const late = (v) => rest.startsWith("ge") && v.startsWith("ge"); // "herabgefallen" comes from "fallen", not from "gefallen"
+    for (const v of [...verbs].sort((x, y) => late(x) - late(y))) {
+      const e = (await entriesOf(v, "de")).filter((x) => x.pos === "verb"), base = v === "fahren" ? "gitmek" : (await toTurkish(v, "de")).find((x) => /m[ae]k$/.test(x));
+      const own = DE_TR.get(p + v);
+      if (!e.length || !(own || base)) continue;
+      return { lemma: p + v, entries: [{ word: p + v, pos: "verb", gender: "", defs: [en + ": " + e[0].defs[0]] }], kind: "form", uncertain: !own, others: [], tr: own || [tr ? tr + " " + base : base.replace(/ek$/, "eye").replace(/ak$/, "aya") + " devam etmek"] };
+    }
+  }
   return null;
 }
 

@@ -41,5 +41,11 @@ for (const [lang, w, s, want] of T) {
   if (!ok) bad++;
   console.log(ok ? "ok  " : "FAIL", w, "->", r ? `${r.lemma} [${r.kind}${r.uncertain ? "?" : ""}] ${r.entries[0].defs[0].slice(0, 50)}${r.parts ? " parts " + JSON.stringify(r.parts.map((p) => p.lemma || p)) : ""}${r.others.length ? " | also " + r.others.map((o) => o.lemma) : ""}` : r, ok ? "" : `(want ${want})`);
 }
+// Speakers in capitals, verbs with a direction, and endings on words from the hand-written list.
+for (const [w, base, tr] of [["BAHNHOFSVORSTAND", "Bahnhofsvorstand", "istasyon şefi"], ["LEHRER", "Lehrer", "öğretmen"], ["hinunterfährt", "hinunterfahren", "aşağı gitmek"], ["herabgefallene", "herabfallen", "aşağı düşmek"], ["weiterspricht", "weitersprechen", "konuşmaya devam etmek"], ["zurückzufliegen", "zurückfliegen", "geri uçmak"], ["hinaufgeschafft", "hinaufschaffen", "yukarı çıkarmak"], ["Kommissärs", null, "komiser"], ["verschmierter", null, "bulaşmış"], ["Reinigung", "Reinigung", null], ["weiterhin", "weiterhin", null], ["zurückhaltend", "zurückhaltend", null]]) {
+  const r = await lookup(w, "de", "Und " + w + " dort.", 4), t = r?.tr || await toTurkish(r?.lemma || w, "de");
+  if ((base && r?.lemma !== base) || (tr && t[0] !== tr) || !t.length) { bad++; console.log("FAIL book word", w, r?.lemma, t); }
+}
+const katzensofa = await lookup("Katzensofa", "de", "Das Katzensofa.", 4); if (katzensofa?.partsTr !== "kedi + kanepe") { bad++; console.log("FAIL parts", katzensofa?.partsTr); }
 for (const [w, l] of [["Haus", "de"], ["anrufen", "de"], ["windows", "en"], ["thought", "en"], ["looking", "en"]]) { const r = await toTurkish(w, l); if (!r.length) bad++; console.log(w, "=>", r.slice(0, 3).join(", ")); }
 console.log(bad ? bad + " failed" : "all passed"); process.exit(bad ? 1 : 0);
