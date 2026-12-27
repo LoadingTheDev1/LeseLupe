@@ -82,6 +82,8 @@ const TR = {
   "This page can't be shown.": "Bu sayfa gösterilemiyor.",
   "The pages couldn't be loaded. Check your connection and try again.": "Sayfalar yüklenemedi. İnternetine bakıp tekrar dene.",
   "Your browser can't read text aloud.": "Tarayıcın sesli okuyamıyor.",
+  "This device has no voice for this language. You can add one in the device settings.": "Bu cihazda bu dil için ses yok. Cihazın ayarlarından ekleyebilirsin.",
+  "No sound came out. Check the volume and turn off silent mode.": "Ses çıkmadı. Sesi aç ve sessiz modu kapat.",
   "Something went wrong: ": "Bir şeyler ters gitti: ",
   // THE TRANSLATION WINDOW
   "Save": "Kaydet",

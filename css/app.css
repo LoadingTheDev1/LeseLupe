@@ -165,6 +165,7 @@ fieldset.card, .card.pad:not(.type-panel) { padding: 20px; }
   border: 0; border-radius: var(--radius); background: transparent; color: inherit; cursor: pointer; text-decoration: none;
 }
 .icon-btn:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.icon-btn.speaking { background: color-mix(in srgb, currentColor 24%, transparent); }
 .file-btn { display: inline-flex; }
 
 input[type="search"], input[type="email"], input:not([type]), select, .new-list {

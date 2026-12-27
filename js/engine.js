@@ -1,5 +1,5 @@
 // On-device sentence translation (Mozilla models + Bergamot WASM). Nothing leaves the device.
-import { moreWords, phrase, easeGerman, easeEnglish, finishTurkish, undouble, noAm, nameBack, speaker } from './ease.js';
+import { moreWords, phrase, easeTranslate } from './ease.js';
 const base = new URL('../', import.meta.url);
 const FILES = { model: 'model.bin.gz', shortlist: 'lex.bin.gz', vocab: 'vocab.spm.gz' };
 const CACHE = 'leselupe-models-v1';
@@ -103,20 +103,12 @@ export async function prepare(from, to) {
 }
 export async function translate(text, from, to) {
   if (from === to) return { text, uncertain: false };
-  const who = from === 'de' ? speaker(text, to) : null;
-  if (who) { const r = await translate(who.rest, from, to); return { ...r, text: `${who.label} ${r.text}` }; }
-  const set = phrase(text, from, to);
+  const set = phrase(text, from, to); // doesn't need the translator, so it works before anything is downloaded
   if (set) return { text: set, uncertain: false };
   await prepare(from, to);
   const r = route(from, to);
   const step = async (pair, t) => { const [from, to] = pair.split('-'); return (await call('translate', { models: [{ from, to }], texts: [{ text: t, html: false, qualityScores: false }] }))[0].target.text; };
-  let out = text;
-  for (const p of r) {
-    if (p === 'en-tr') { const e = easeEnglish(out); out = finishTurkish(undouble(await step(p, e.text), text), e.quoted, text, e.text); }
-    else if (p === 'de-en') out = noAm(undouble(await step(p, easeGerman(out)), text), text);
-    else out = undouble(await step(p, out), text);
-  }
-  if (from === 'de') out = nameBack(out, text);
+  const out = await easeTranslate(text, from, to, r, step);
   if (!out.trim() && /\p{L}/u.test(text)) { reset(new Error('Translation engine restarted')); throw new Error('empty translation'); }
   return { text: out, uncertain: r.length > 1 };
 }

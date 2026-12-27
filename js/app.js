@@ -23,6 +23,7 @@ import { PICKS, fetchClassic, loadList, search } from "./gutenberg.js";
 import { SAMPLES } from "./sample.js";
 import { repair } from "./repair.js";
 import { meaningsIn } from "./meaning.js";
+import { say, loadVoices } from "./speech.js";
 import { T, setUi, locale, listLabel, posLabel } from "./i18n.js";
 
 // ---------------------------------------------------------------- helpers
@@ -79,16 +80,13 @@ function today() {
 function dayKey(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-const LOCALES = { de: "de-DE", en: "en-GB", tr: "tr-TR", fr: "fr-FR", es: "es-ES", it: "it-IT", nl: "nl-NL", pt: "pt-PT", pl: "pl-PL", sv: "sv-SE" };
-
 function speak(text, lang) {
-  if (!("speechSynthesis" in window)) { toast(T("Your browser can't read text aloud.")); return; }
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = LOCALES[lang] || lang;
-  u.rate = 0.9;
-  speechSynthesis.speak(u);
+  say(text, lang, {
+    button: window.event?.target?.closest?.("button"),
+    problem: (what) => toast(what === "none" ? T("Your browser can't read text aloud.") : what === "voice" ? T("This device has no voice for this language. You can add one in the device settings.") : T("No sound came out. Check the volume and turn off silent mode."), "error"),
+  });
 }
+loadVoices();
 
 function toast(msg, kind = "") {
   const box = $("#toasts");
@@ -174,7 +172,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v50"; // the same as VERSION in sw.js
+const APP = "leselupe-v51"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));

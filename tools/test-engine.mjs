@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { Worker } from "node:worker_threads";
 import { readFile, mkdtemp, writeFile, copyFile, rm } from "node:fs/promises";
-import { gunzipSync } from "node:zlib"; import { tmpdir } from "node:os"; import path from "node:path"; import { easeEnglish, easeGerman, finishTurkish, moreWords, nameBack, noAm, phrase, speaker, undouble } from "../js/ease.js"; import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib"; import { tmpdir } from "node:os"; import path from "node:path"; import { dots, easeEnglish, easeGerman, easeTranslate, finishTurkish, moreWords, phrase, undouble } from "../js/ease.js"; import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), dir = path.join(root, "vendor/bergamot"), code = await readFile(path.join(dir, "translator-worker.js"), "utf8");
 const call = /const result = Module\['asm'\]\[name\]\(\.\.\.args\); return result;/;
 assert.match(code, call, "the engine must not be called in tail position"); assert.doesNotMatch(code, /=> Module\['asm'\]\[name\]\(/);
@@ -23,13 +23,8 @@ async function run(source, texts) {
     const out = [], de = { from: "de", to: "en" }, tr = { from: "en", to: "tr" };
     for (const models of [[de], [de, tr]]) out.push(...(await ask("translate", { models, texts: texts.map((text) => ({ text, html: false, qualityScores: false })) })).map((r) => r.target.text));
     // The way js/engine.js does it: one sentence at a time, English first, made easier, then Turkish.
-    const step = async (model, text) => (await ask("translate", { models: [model], texts: [{ text, html: false, qualityScores: false }] }))[0].target.text;
-    const one = async (t) => {
-      const who = speaker(t, "tr"); if (who) return `${who.label} ${await one(who.rest)}`;
-      const set = phrase(t, "de", "tr"); if (set) return set;
-      const e = easeEnglish(noAm(undouble(await step(de, easeGerman(t)), t), t));
-      return nameBack(finishTurkish(undouble(await step(tr, e.text), t), e.quoted, t, e.text), t);
-    };
+    const step = async (pair, text) => (await ask("translate", { models: [pair === "de-en" ? de : tr], texts: [{ text, html: false, qualityScores: false }] }))[0].target.text;
+    const one = (t) => (t.startsWith("EN ") ? easeTranslate(t.slice(3), "en", "tr", ["en-tr"], step) : easeTranslate(t, "de", "tr", ["de-en", "en-tr"], step));
     for (const t of texts) out.push(await one(t));
     return out; // English, Turkish in one go, Turkish the way the app does it
   } finally { await w.terminate(); await rm(tmp, { recursive: true, force: true }); }
@@ -44,7 +39,12 @@ const D = [["Willst du weitergehen?", /^Devam etmek ist/], ["»Willst du weiterg
   // December 2026: made-up words, because the translator had too few words to choose from
   ["Er ging nach Hause, weil er müde war.", /^Yorgun olduğu için eve gitti\.$/], ["Je mehr er liest, desto besser versteht er.", /^Ne kadar çok okursa/], ["Hab keine Angst!", /^Korkma!$/], ["Sie ist größer als ihr Bruder.", /^Kardeşinden daha uzun\.$/],
   ["Um halb acht ging er nach Hause.", /7:30/], ["»Hast du Angst?«", /^“Korkuyor musun\?”$/], ["Gern geschehen.", /^Rica ederim\.$/], ["Er hat Angst vor dem Hund.", /^Köpekten korkuyor\.$/], ["Er zog seine Jacke an.", /^Ceketini giydi\.$/],
-  ["DER LEHRER »Wir müssen Ill helfen.«", /^ÖĞRETMEN “Ill'e yardım et/], ["Ills Laden war leer.", /^Ill'in dükk/], ["DER POLIZIST kommt herein.", /polis/i]];
+  ["DER LEHRER »Wir müssen Ill helfen.«", /^ÖĞRETMEN “Ill'e yardım et/], ["Ills Laden war leer.", /^Ill'in dükk/], ["DER POLIZIST kommt herein.", /polis/i],
+  // version 51: sen or siz, set phrases, said in plainer words
+  ["»Kommen Sie mit«, sagte der Polizist.", /gelin,?["”],? dedi polis/], ["Haben Sie ihn getötet?", /^Onu öldürdünüz mü\?$/], ["Ihr seid zu laut!", /gürültülüsünüz!$/], ["Mach das Fenster auf!", /^Pencereyi aç!$/], ["Ist das Ihr Haus?", /sizin eviniz mi\?$/],
+  ["Der Täter war längst über alle Berge.", /kaçmıştı\.$/], ["Der Kommissär zündete sich eine Zigarre an.", /^Komiser bir puro yaktı\.$/], ["Der Schuss traf ihn in die Schläfe.", /^Kurşun şakağına isabet etti\.$/], ["Er wurde von allen ausgelacht.", /^Herkes ona güldü\.$/], ["Er zog seinen Revolver.", /[Ss]ilahını çekti/],
+  ["»Keine Ahnung«, murmelte er.", /^“Hiçbir fikrim yok,” diye mırıldandı\.$/], ["»Guten Tag, Frau Müller.«", /Bayan Müller/], ["Es klopfte.", /^Kapı çalındı\.$/], ["Der Zug fährt um zehn nach fünf ab.", /5:10/], ["Er kann ihn nicht leiden.", /hoşlanm/], ["Sie waren ein Paar.", /^Onlar bir çiftti\.$/],
+  ["EN What do you want, sir?", /^Ne istiyorsunuz, efendim\?$/], ["EN Mrs. Kuppisch sighed.", /^Bayan Kuppisch iç çekti\.$/], ["EN She takes after her mother.", /^Annesine benziyor\.$/], ["EN He was sitting on the bench.", /^Bankta oturuyordu\.$/], ["EN \"You're right,\" said Gat.", /Haklısın.*dedi Gat/]];
 const talk = await run(code, D.map((d) => d[0]));
 D.forEach(([de, want], i) => { const got = talk[i + 2 * D.length]; console.log(de, "|", talk[i + D.length], "|", got); assert.match(got, want); });
 assert.equal(easeEnglish("They go on a trip.").text, "They go on a trip.");
@@ -53,4 +53,11 @@ assert.equal(easeGerman("Es ist viertel vor eins, nicht halb eins. Die Halbzwei 
 assert.equal(undouble("You're right. You're right.", "Du hast recht."), "You're right."); assert.equal(undouble("Yes. Yes.", "Ja. Ja."), "Yes. Yes.");
 assert.equal(phrase("Gern geschehen, sagte er.", "de", "tr"), null); assert.equal(phrase("constructor", "de", "tr"), null); assert.equal(phrase("You’re welcome!", "en", "tr"), "Rica ederim.");
 assert.equal(finishTurkish("O zaman gitti.", false, "", "He left."), "O zaman gitti."); assert.equal(finishTurkish("O içeri girdi.", false, "", "She came in."), "İçeri girdi."); assert.equal(finishTurkish("O adamı tanıyor.", false, "", "He knows that man."), "O adamı tanıyor.");
+// The rules must leave these alone.
+for (const t of ["Er stand auf der Stelle, an der sie gestorben war.", "Um zehn nach Hause gehen.", "Es ist fünf vor zwölf Leuten passiert.", "Er drückte ihr die Hand.", "Schreibt in Fortsetzungen den Kriminalroman.", "Öffnet er die Tür?", "Das Stück gefiel ihm."]) assert.equal(easeGerman(t), t);
+for (const t of ["One by one they left.", "She looked about twelve.", "She ate a piece of cake with icing.", "He made a low bow.", "He put a cigarette on the table.", "The leaves turned red.", "I stared at him.", "The old man was old.", "They made her promise."]) assert.equal(easeEnglish(t).text, t);
+assert.equal(easeEnglish("You were a couple.", "Sie waren ein Paar.").text, "They were a couple."); assert.equal(easeEnglish("You were late.", "»Sie waren zu spät.«").text, "You were late.");
+assert.equal(finishTurkish("Okulu okulu bıraktı.", false), "Okulu bıraktı."); assert.equal(finishTurkish("Hızlı hızlı yürüdü, yavaş yavaş.", false), "Hızlı hızlı yürüdü, yavaş yavaş.");
+assert.equal(finishTurkish("Gözlerini yuvarlamıştı.", false, "", "She had rolled her eyes."), "Gözlerini devirmişti."); assert.equal(finishTurkish("Topu yuvarladı.", false, "", "She rolled the ball."), "Topu yuvarladı.");
+assert.equal(dots("Bay Mueller ve Strauss", "Herr Müller und Strauß"), "Bay Müller ve Strauß");
 console.log("engine: all passed");
