@@ -319,7 +319,8 @@ body.dragging .drop-hint { display: grid; }
   background-image: linear-gradient(to right, rgb(60 45 20 / .2), rgb(60 45 20 / .07) 1.6%, transparent 6%);
   box-shadow: 1px 0 0 var(--paper-edge), 2px 0 0 var(--paper), 3px 0 0 var(--paper-edge), 4px 0 0 var(--paper), 5px 0 0 var(--paper-edge);
   font-family: var(--serif); --line: calc(var(--read-size) * var(--read-lh)); font-size: var(--read-size); line-height: var(--line);
-  hyphens: auto; -webkit-hyphens: auto; overflow-wrap: break-word;
+  hyphens: auto; -webkit-hyphens: auto; hyphenate-limit-chars: 6 3 3; -webkit-hyphenate-limit-before: 3; -webkit-hyphenate-limit-after: 3; overflow-wrap: break-word;
+  font-kerning: normal; font-variant-ligatures: common-ligatures; hanging-punctuation: allow-end;
   cursor: text;
 }
 .page.spread {
@@ -330,7 +331,7 @@ body.dragging .drop-hint { display: grid; }
 .turning { position: absolute; inset: 0; pointer-events: none; backface-visibility: hidden; -webkit-backface-visibility: hidden; will-change: transform; }
 .flow { flex: 1; min-height: 0; overflow: hidden; column-fill: auto; orphans: 1; widows: 1; } /* pages end on the same line, like the lines of one grid */
 .flow .blank { break-before: column; height: 1px; }
-.leaf-head, .leaf-no { flex: none; display: flex; gap: calc(var(--margin) * 2); text-align: center; font-size: 0.8rem; line-height: 1.4; height: 1.4em; color: var(--paper-soft); }
+.leaf-head, .leaf-no { flex: none; display: flex; gap: calc(var(--margin) * 2); text-align: center; font-size: max(10px, 0.78em); line-height: 1.4; height: 1.4em; color: var(--paper-soft); }
 .leaf-head { margin-bottom: 14px; font-style: italic; }
 .leaf-no { margin-top: 10px; font-variant-numeric: tabular-nums; }
 .leaf-head span, .leaf-no span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -345,6 +346,12 @@ body.dragging .drop-hint { display: grid; }
 .page .gap { margin-top: var(--line); } /* an empty line between two scenes */
 .page .sep { margin: var(--line) 0; text-align: center; text-indent: 0; }
 .page .verse p { white-space: pre-line; text-indent: 0; text-align: start; margin-bottom: 0.55em; } /* a play in verse: one line for each verse */
+/* A play like in print (js/play.js): names bold, stage directions italic, the lines under a name moved in. */
+.page .play p { padding-left: 1.2em; text-indent: -1.2em; }
+.page .play .cast { padding: 0 1em; margin-bottom: calc(var(--line) / 2); text-indent: 0; text-align: center; font-style: italic; text-wrap: balance; }
+.page .play b { font-weight: 600; } .page .play .cast b { font-weight: 400; }
+.page .play h2 { margin: var(--line) 0 calc(var(--line) / 2); font-size: 1.12em; }
+.page .play h2:first-child { margin-top: var(--line); }
 .page h2 { break-after: avoid; break-inside: avoid; margin: calc(var(--line) * 2) 0 var(--line); font-family: var(--serif); font-size: 1.36em; font-weight: 600; line-height: var(--line); letter-spacing: 0; text-align: center; text-wrap: balance; hyphens: manual; }
 .page h2:first-child { margin-top: calc(var(--line) * 2); }
 .page h2 + h2 { margin-top: 0; }
@@ -382,7 +389,8 @@ mark.lu-active { background: var(--mark); color: var(--mark-ink); }
   .cover-author { line-height: 1.15; }
   .cover-author { font-size: 0.7rem; }
 
-  .stage { padding: 14px 16px 14px 10px; }
+  .stage { padding: 12px 14px 12px 9px; }
+  .book::before { inset: -4px -8px -4px -2px; border-radius: 2px 5px 5px 2px; }
   .page { padding-top: 12px; padding-bottom: 8px; }
   .leaf-head { margin-bottom: 8px; }
   .leaf-no { margin-top: 6px; }

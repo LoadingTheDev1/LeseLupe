@@ -8,7 +8,8 @@ import * as engine from "./engine.js";
 import { lookup, toTurkish, englishStems } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
 import { textWords } from "./textwords.js";
-import { bookSize, endTurn, makePages, openAt, pageControls, pdfSize, splitsWords, turnPage } from "./flip.js";
+import { bookSize, endTurn, makePages, offsetIn, openAt, pageControls, pdfSize, rangeIn, splitsWords, turnPage } from "./flip.js";
+import { isPlay, joinScenes, pieces, speakers } from "./play.js";
 import { BOOKS_URL, knownBooks, refreshBooks, fetchBook } from "./online.js";
 import { renderAdmin } from "./admin.js";
 import { GAMES, play } from "./games.js";
@@ -136,8 +137,8 @@ let settings = {
 };
 // Phones get smaller text, so that a page holds about as much as a page of a pocket book.
 const onPhone = () => Math.min(screen.width, screen.height) < 500;
-const textSize = () => settings.fontSize || (onPhone() ? 14 : 19);
-const lineSpace = () => settings.lineHeight || (onPhone() ? 1.5 : 1.7);
+const textSize = () => settings.fontSize || (onPhone() ? 12 : 18);
+const lineSpace = () => settings.lineHeight || (onPhone() ? 1.45 : 1.6);
 async function loadSettings() {
   const s = await db.kvGet("settings").catch(() => null);
   if (s) settings = { ...settings, ...s };
@@ -172,7 +173,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v39"; // the same as VERSION in sw.js
+const APP = "leselupe-v40"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -597,12 +598,15 @@ async function renderReader(id) {
   const before = new Array(blocks.length + 1);
   before[0] = 0;
   for (let i = 0; i < blocks.length; i++) before[i + 1] = before[i] + countWords(blocks[i].s);
-  const sections = book.source === "school" && book.sections?.length ? book.sections : buildSections(blocks);
+  let sections = book.source === "school" && book.sections?.length ? book.sections : buildSections(blocks);
+  // `toc` is the list of chapters. In a play the scenes of an act are laid out together, as one of the `sections`.
+  const toc = sections, names = isPlay(toc) ? speakers(blocks) : null;
+  if (names) sections = joinScenes(toc, (from, to) => { let n = 0; for (let i = from; i < to; i++) n += blocks[i].s.length; return n; });
 
-  R = { book, blocks, before, sections, sec: 0, pendingSecs: 0, lastActivity: Date.now() };
+  R = { book, blocks, before, sections, toc, names, sec: 0, pendingSecs: 0, lastActivity: Date.now() };
 
-  const tocSel = h("select", { class: "toc", "aria-label": T("Chapter") }, sections.map((s, i) => h("option", { value: String(i) }, s.title)));
-  tocSel.addEventListener("change", () => { endTurn(); showSection(+tocSel.value); });
+  const tocSel = h("select", { class: "toc", "aria-label": T("Chapter") }, toc.map((s, i) => h("option", { value: String(i) }, s.title)));
+  tocSel.addEventListener("change", () => { endTurn(); const at = toc[+tocSel.value].start; showSection(sections.findIndex((s) => at >= s.start && at < s.end), { i: at, off: 0 }); });
   const typeBtn = h("button", { class: "icon-btn", "aria-label": T("Theme and text size"), html: I.type });
   const typePanel = h("div", { class: "type-panel card", hidden: true }, themePicker(), sizeSlider(),
     h("label", { class: "field" }, h("span", {}, T("Line spacing")),
@@ -630,7 +634,7 @@ async function renderReader(id) {
     selBtn));
   R.els = { tocSel, stage, bookEl, article, flow, leafHead, leafNo, pctEl, barFill, prevBtn, nextBtn, selBtn };
   R.pager = makePages(flow);
-  article.classList.toggle("even", splitsWords(book.lang));
+  R.splits = splitsWords(book.lang);
 
   // start where the reader left off
   const startBlock = book.progress?.block || 0;
@@ -834,15 +838,16 @@ function showSection(i, where = null) {
   const s = R.sections[i];
   R.sec = i;
   closeSheet();
-  const { flow, tocSel } = R.els;
+  const { flow } = R.els, { names } = R;
   flow.textContent = "";
   flow.classList.toggle("verse", R.blocks.slice(s.start, s.end).some((b) => b.s.includes("\n")));
+  flow.classList.toggle("play", !!names);
   for (let k = s.start; k < s.end; k++) {
     const b = R.blocks[k];
-    flow.append(h(b.h ? "h2" : "p", { class: b.h ? null : /^[*·•⁂~#\s–—-]{1,12}$/.test(b.s) ? "sep" : b.g ? "gap" : null, dataset: { i: String(k) } }, b.s));
+    flow.append(h(b.h ? "h2" : "p", { class: b.h ? null : /^[*·•⁂~#\s–—-]{1,12}$/.test(b.s) ? "sep" : b.g ? "gap" : names && k > s.start && R.blocks[k - 1].h && b.s.length < 160 ? "cast" : null, dataset: { i: String(k) } },
+      !names || b.h ? b.s : pieces(b.s, names).map(([text, kind]) => (kind ? h(kind === "who" ? "b" : "i", {}, text) : text))));
   }
   if (i === R.sections.length - 1) flow.append(h("div", { class: "endnav" }, T("End of the book.")));
-  tocSel.value = String(i);
   paintSaved();
   layoutBook();
   R.pager.go(where === "end" ? R.pager.count - 1 : where ? R.pager.viewOfPlace(where.i, where.off) : 0);
@@ -856,6 +861,8 @@ function layoutBook() {
   article.classList.toggle("spread", per === 2);
   article.style.width = page * per + "px"; article.style.height = height + "px";
   article.style.setProperty("--margin", margin + "px");
+  // Even line ends need words that can be split, or lines long enough to hide the gaps.
+  article.classList.toggle("even", R.splits || (page - 2 * margin) / (textSize() * 0.48) > 46);
   R.pager.layout(per, page - 2 * margin, 2 * margin);
 }
 /** One page forward (1) or back (-1), into the next chapter if needed. */
@@ -896,11 +903,13 @@ function updateProgress() {
   els.pctEl.textContent = Math.round(pct) + "%";
   els.barFill.style.width = pct + "%";
   // Page numbers, and on top the book on the left page and the chapter on the right one. A chapter starts without them.
+  const scene = Math.max(0, R.toc.findLastIndex((s) => s.start <= place.i)), title = R.toc[scene].title;
+  els.tocSel.value = String(scene);
   const first = pager.at * pager.per + 1, nos = els.leafNo.children, heads = els.leafHead.children;
   nos[0].textContent = `${first} / ${pager.sheets}`;
   nos[1].textContent = pager.per === 2 && first < pager.sheets ? `${first + 1} / ${pager.sheets}` : "";
-  heads[0].textContent = pager.at === 0 ? "" : pager.per === 2 ? R.book.title : R.sections[R.sec].title;
-  heads[1].textContent = pager.at === 0 || pager.per === 1 ? "" : R.sections[R.sec].title;
+  heads[0].textContent = pager.at === 0 ? "" : pager.per === 2 ? R.book.title : title;
+  heads[1].textContent = pager.at === 0 || pager.per === 1 ? "" : title;
   els.prevBtn.disabled = pager.at === 0 && R.sec === 0;
   els.nextBtn.disabled = last && lastSec;
   R.dirty = true;
@@ -942,16 +951,12 @@ async function paintSaved() {
   const ranges = [];
   if (keys.size) {
     for (const el of R.els.article.querySelectorAll("[data-i]")) {
-      const node = el.firstChild;
-      if (!node || node.nodeType !== 3) continue;
+      const text = el.textContent;
       WORD_RE.lastIndex = 0;
       let m;
-      while ((m = WORD_RE.exec(node.data))) {
+      while ((m = WORD_RE.exec(text))) {
         if (keys.has(m[0].toLowerCase())) {
-          const r = document.createRange();
-          r.setStart(node, m.index);
-          r.setEnd(node, m.index + m[0].length);
-          ranges.push(r);
+          ranges.push(rangeIn(el, m.index, m.index + m[0].length));
         }
       }
     }
@@ -1006,24 +1011,19 @@ function onTextClick(e) {
   if (!hit || hit.node.nodeType !== 3) { closeSheet(); return; }
   const el = hit.node.parentElement && hit.node.parentElement.closest("[data-i]");
   if (!el) { closeSheet(); return; }
-  const node = el.firstChild;
-  if (!node || node.nodeType !== 3 || node !== hit.node) { closeSheet(); return; }
-  const text = node.data;
-  const sentence = sentenceInBlocks(R.blocks, +el.dataset.i, hit.offset);
+  const text = el.textContent, offset = offsetIn(el, hit.node, hit.offset);
+  if (offset < 0) { closeSheet(); return; }
+  const sentence = sentenceInBlocks(R.blocks, +el.dataset.i, offset);
   if (settings.tapMode === "sentence") {
-    const r = document.createRange();
-    r.setStart(node, sentence.start);
-    r.setEnd(node, Math.min(sentence.end, text.length));
+    const r = rangeIn(el, sentence.start, Math.min(sentence.end, text.length));
     if (!rangeContains(r, e.clientX, e.clientY)) { closeSheet(); return; }
     highlightRange(r);
     openSentence(sentence.full, r);
     return;
   }
-  const w = wordAt(text, hit.offset);
+  const w = wordAt(text, offset);
   if (!w) { closeSheet(); return; }
-  const r = document.createRange();
-  r.setStart(node, w.start);
-  r.setEnd(node, w.end);
+  const r = rangeIn(el, w.start, w.end);
   if (!rangeContains(r, e.clientX, e.clientY)) { closeSheet(); return; }
   const anchorRect = r.getBoundingClientRect();
   highlightRange(r);
@@ -2064,7 +2064,7 @@ function themePicker() {
 }
 function sizeSlider() {
   return h("label", { class: "field" }, h("span", {}, T("Text size in books")),
-    h("input", { type: "range", min: 12, max: 32, step: 1, value: String(textSize()), oninput: (e) => { settings.fontSize = +e.target.value; saveSettings(); } }));
+    h("input", { type: "range", min: 10, max: 32, step: 1, value: String(textSize()), oninput: (e) => { settings.fontSize = +e.target.value; saveSettings(); } }));
 }
 
 // ---------------------------------------------------------------- start

@@ -2,13 +2,35 @@
 // The browser flows the text into columns as wide as a page. A "view" is what is open: one or two pages.
 // Paragraphs carry their number in data-i.
 
+// A paragraph can hold several pieces of text (a bold name in a play). Places in it are counted in characters from its start.
+/** The piece of text and the place in it for character `off`. With `end`, the end of a piece counts as part of it. */
+export function spot(el, off, end = false) {
+  const walk = document.createTreeWalker(el, 4);
+  let node = null, n;
+  while ((n = walk.nextNode())) { node = n; if (off < n.data.length || (end && off === n.data.length)) return [n, off]; off -= n.data.length; }
+  return node ? [node, node.data.length] : null;
+}
+/** The other way round: how many characters into the paragraph this is. */
+export function offsetIn(el, node, off) {
+  const walk = document.createTreeWalker(el, 4);
+  let n;
+  while ((n = walk.nextNode())) { if (n === node) return off; off += n.data.length; }
+  return -1;
+}
+/** Characters `from` to `to` of a paragraph. */
+export function rangeIn(el, from, to) {
+  const r = document.createRange(), a = spot(el, from), b = spot(el, to, true);
+  r.setStart(...a); r.setEnd(...b);
+  return r;
+}
+
 /** How big a page is on this screen, and whether two fit side by side. */
 export function bookSize(width, height) {
   if (height < 380) return { per: 1, page: width, height, margin: Math.max(18, Math.round(width * 0.08)) }; // a phone on its side
   const two = Math.min(Math.floor(width / 2), Math.round(height * 0.74));
   const per = width > height * 1.15 && two >= 370 ? 2 : 1;
   const page = per === 2 ? two : Math.min(width, Math.round(height * 0.74));
-  return { per, page, height: Math.min(height, Math.round(page * (page < 480 ? 1.9 : 1.75))), margin: Math.max(18, Math.min(72, Math.round(page * (page < 480 ? 0.07 : 0.105)))) };
+  return { per, page, height: Math.min(height, Math.round(page * (page < 480 ? 1.72 : 1.6))), margin: Math.max(18, Math.min(72, Math.round(page * (page < 480 ? 0.085 : 0.11)))) };
 }
 
 /** Can this browser split words of a language at the end of a line? */
@@ -46,10 +68,8 @@ export function makePages(flow) {
   const viewOf = (rect, left) => Math.max(0, Math.min(count - 1, Math.floor((rect.left - left + flow.scrollLeft + 2) / step)));
 
   /** View with one character of a paragraph. */
-  function viewOfChar(node, offset, left) {
-    const r = document.createRange();
-    r.setStart(node, offset); r.setEnd(node, Math.min(offset + 1, node.data.length));
-    const rect = r.getClientRects()[0];
+  function viewOfChar(el, offset, left) {
+    const rect = rangeIn(el, offset, Math.min(offset + 1, el.textContent.length)).getClientRects()[0];
     return rect ? viewOf(rect, left) : null;
   }
 
@@ -74,10 +94,10 @@ export function makePages(flow) {
 
   /** The view where a place is: a paragraph and how many characters into it. */
   function viewOfPlace(i, off = 0) {
-    const s = starts.find((x) => x.i === i), node = s?.el.firstChild;
+    const s = starts.find((x) => x.i === i);
     if (!s) return 0;
-    if (!off || node?.nodeType !== 3 || off >= node.data.length) return s.view;
-    return viewOfChar(node, off, flow.getBoundingClientRect().left) ?? s.view;
+    if (!off || off >= s.el.textContent.length) return s.view;
+    return viewOfChar(s.el, off, flow.getBoundingClientRect().left) ?? s.view;
   }
 
   /** The place at the top of what is open, as { i, off }. */
@@ -86,10 +106,10 @@ export function makePages(flow) {
     const last = starts.findLast((s) => s.view < at);
     if (!last) return { i: (here || starts[0])?.i ?? 0, off: 0 };
     // A long paragraph can go on from the page before: find its first character on this page.
-    const node = last.el.firstChild, left = flow.getBoundingClientRect().left;
-    if (node?.nodeType === 3 && [...last.el.getClientRects()].some((r) => viewOf(r, left) >= at)) {
-      let lo = 0, hi = node.data.length - 1;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if ((viewOfChar(node, mid, left) ?? 0) >= at) hi = mid; else lo = mid + 1; }
+    const left = flow.getBoundingClientRect().left;
+    if (last.el.textContent && [...last.el.getClientRects()].some((r) => viewOf(r, left) >= at)) {
+      let lo = 0, hi = last.el.textContent.length - 1;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if ((viewOfChar(last.el, mid, left) ?? 0) >= at) hi = mid; else lo = mid + 1; }
       return { i: last.i, off: lo };
     }
     return { i: (here || last).i, off: 0 };
