@@ -1,6 +1,5 @@
 // Books that the admin puts online for everyone. Anyone can read them; only the admin can add, replace or remove them.
 // The password is the Cloudflare secret ADMIN_PASSWORD. It is never in the code.
-import { askMyMemory } from "../../js/mymemory.js";
 const ORIGINS = ["https://loadingthedev1.github.io"];
 const HOURS = 12, MAX_DATA = 1900000, MAX_PART = 1100000, MAX_PARTS = 60, MIN_PASSWORD = 12; // one database row holds at most 2 MB
 const allowed = (o) => ORIGINS.includes(o) || /^http:\/\/localhost:\d+$/.test(o || "");
@@ -48,19 +47,19 @@ async function word(env, req) {
 }
 const today = () => new Date().toISOString().slice(0, 10);
 const deviceKey = async (device, kind) => hex(await crypto.subtle.digest("SHA-256", utf8(today() + device))).slice(0, 16) + kind;
-const used = async (env, who) => (await env.DB.prepare("SELECT n FROM usage WHERE day = ? AND who = ?").bind(today(), who).first("n")) || 0;
 /** False when the device or everyone together has used up the day. `kind` is "" for sentences and "w" for words. */
 async function room(env, device, kind, perDevice, perDay) {
-  const [mine, same, all] = await Promise.all([deviceKey(device, kind).then((who) => used(env, who)), used(env, kind), used(env, "")]);
+  const used = async (who) => (await env.DB.prepare("SELECT n FROM usage WHERE day = ? AND who = ?").bind(today(), who).first("n")) || 0;
+  const [mine, same, all] = await Promise.all([deviceKey(device, kind).then(used), used(kind), used("")]);
   return mine < perDevice && same < perDay && all < PER_DAY;
 }
-/** Counts one new translation, once it has worked. MyMemory ("m") counts characters, apart from the AI's total. */
-async function count(env, device, kind, n = 1) {
-  const add = (who) => env.DB.prepare("INSERT INTO usage (day, who, n) VALUES (?, ?, ?) ON CONFLICT (day, who) DO UPDATE SET n = n + excluded.n RETURNING n").bind(today(), who, n).first("n");
+/** Counts one new translation, once it has worked. */
+async function count(env, device, kind) {
+  const add = (who) => env.DB.prepare("INSERT INTO usage (day, who, n) VALUES (?, ?, 1) ON CONFLICT (day, who) DO UPDATE SET n = n + 1 RETURNING n").bind(today(), who).first("n");
   const mine = await add(await deviceKey(device, kind));
-  if (mine === n) await env.DB.prepare("DELETE FROM usage WHERE day < ? AND who <> ''").bind(today()).run(); // only the daily totals are kept
+  if (mine === 1) await env.DB.prepare("DELETE FROM usage WHERE day < ? AND who <> ''").bind(today()).run(); // only the daily totals are kept
   if (kind) await add(kind);
-  if (kind !== "m") await add("");
+  await add("");
 }
 /** "limit" when the free allowance is used up (Cloudflare's error 4006), "server" when both models are down. */
 const why = (e) => ([e, ...(e?.errors || [])].some((x) => /4006|daily free allocation/i.test(String(x?.message ?? x))) ? "limit" : "server");
@@ -76,24 +75,6 @@ async function askModel(env, system, user, max) {
   const slow = await Promise.race([first.then(() => false, () => true), new Promise((ok) => setTimeout(ok, 5000, true))]);
   return slow ? Promise.any([first, run(SECOND)]) : first;
 }
-// When the AI can't answer: MyMemory. With an email (the secret MYMEMORY_EMAIL) it gives 50,000 characters a day, for everyone together.
-// It is asked from here, so it never sees the reader's address. Its answers are kept apart, so that the AI can still give a better one later.
-const MM_DAY = 50000, MM_DEVICE = 5000; // characters a day
-/** {text}, or {backup: why there is none}: "setup" (no email yet, so the app asks MyMemory itself), "limit", "none" or "server". */
-async function byMyMemory(env, device, from, to, sentence) {
-  if (!text(env.MYMEMORY_EMAIL, 200, 5)) return { backup: "setup" };
-  const key = hex(await crypto.subtle.digest("SHA-256", utf8(["mm1", from, to, sentence].join("|")))), n = sentence.length;
-  const old = await env.DB.prepare("SELECT tr FROM translations WHERE id = ?").bind(key).first();
-  if (old) return old.tr ? { text: old.tr } : { backup: "none" };
-  const [mine, all] = await Promise.all([deviceKey(device, "m").then((who) => used(env, who)), used(env, "m")]);
-  if (mine + n > MM_DEVICE || all + n > MM_DAY) return { backup: "limit" };
-  let out;
-  try { out = await askMyMemory(sentence, from, to, env.MYMEMORY_EMAIL.trim()); } catch (e) { return { backup: e.code === "email" ? "setup" : e.code || "server" }; }
-  if (out && out.length > n * 3 + 80) out = null;
-  await env.DB.prepare("INSERT OR IGNORE INTO translations (id, tr, added) VALUES (?, ?, ?)").bind(key, out || "", Date.now()).run();
-  await count(env, device, "m", n);
-  return out ? { text: out } : { backup: "none" };
-}
 async function translate(env, req) {
   const raw = await req.text();
   let b; try { b = raw.length < 9000 ? JSON.parse(raw) : null; } catch { /* wrong input */ }
@@ -103,16 +84,12 @@ async function translate(env, req) {
   const sentence = b.text.replace(/\s+/g, " ").trim(), key = hex(await crypto.subtle.digest("SHA-256", utf8(b.from + "|" + to + "|" + sentence)));
   const old = await env.DB.prepare("SELECT tr FROM translations WHERE id = ?").bind(key).first();
   if (old) return [200, { text: old.tr }];
-  const instead = async (status, error) => { // only apps from version 52 on know the backup
-    const m = b.backup === true ? await byMyMemory(env, b.device, b.from, to, sentence) : {};
-    return m.text ? [200, { text: m.text, by: "mymemory", why: error }] : [status, { error, ...m }];
-  };
-  if (!(await room(env, b.device, "", PER_DEVICE, PER_DAY))) return instead(429, "limit");
+  if (!(await room(env, b.device, "", PER_DEVICE, PER_DAY))) return [429, { error: "limit" }];
   let out = "";
   try {
     out = await askModel(env, PROMPT(LANG[b.from], LANG[to]), sentence, 700);
-  } catch (e) { return instead(503, why(e)); } // the free allowance is used up, or both models are down
-  if (!/\p{L}/u.test(out) || out.length > sentence.length * 3 + 80) return instead(502, "server");
+  } catch (e) { return [503, { error: why(e) }]; } // the free allowance is used up, or both models are down
+  if (!/\p{L}/u.test(out) || out.length > sentence.length * 3 + 80) return [502, { error: "server" }];
   await env.DB.prepare("INSERT OR IGNORE INTO translations (id, tr, added) VALUES (?, ?, ?)").bind(key, out, Date.now()).run();
   await count(env, b.device, "");
   return [200, { text: out }];
@@ -172,8 +149,8 @@ export default {
       if (req.method === "GET" && path === "/admin") {
         const { results } = await env.DB.prepare("SELECT id, permission FROM books WHERE removed = 0").all();
         const saved = await env.DB.prepare("SELECT COUNT(*) AS n FROM translations").first("n"), { results: days } = await env.DB.prepare("SELECT day, n FROM usage WHERE who = '' ORDER BY day DESC LIMIT 7").all();
-        const all = days.find((d) => d.day === today())?.n || 0, words = await used(env, "w");
-        return reply(200, { permissions: results, translations: { saved, perDay: PER_DAY, today: all, words, sentences: all - words, days, mymemory: { on: !!text(env.MYMEMORY_EMAIL, 200, 5), today: await used(env, "m"), perDay: MM_DAY } } });
+        const all = days.find((d) => d.day === today())?.n || 0, words = (await env.DB.prepare("SELECT n FROM usage WHERE day = ? AND who = 'w'").bind(today()).first("n")) || 0;
+        return reply(200, { permissions: results, translations: { saved, perDay: PER_DAY, today: all, words, sentences: all - words, days } });
       }
       if (req.method === "POST" && piece) {
         const data = await req.text();
