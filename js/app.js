@@ -13,6 +13,7 @@ import { isPlay, joinScenes, pieces, speakers } from "./play.js";
 import { BOOKS_URL, knownBooks, refreshBooks, fetchBook } from "./online.js";
 import { renderAdmin } from "./admin.js";
 import { GAMES, play } from "./games.js";
+import { ART, award, resultPanel, score, scoreCard } from "./reward.js";
 import { fromSaved, fromClass, usable, isSentence } from "./gamelogic.js";
 import { fixWord, correct, shift, detectLanguage } from "./fix.js";
 import { storedShare, downloadAll, downloading, autoDownload } from "./dictionary.js";
@@ -173,7 +174,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v40"; // the same as VERSION in sw.js
+const APP = "leselupe-v41"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1458,7 +1459,7 @@ async function renderWords() {
 
   const inList = all.filter((w) => wordsState.list === "All" || w.list === wordsState.list);
   const dueNow = queue(inList).length;
-  const practise = h("a", { class: "btn primary", href: `#/practice/${wordsState.list === "All" ? "" : encodeURIComponent(wordsState.list)}//${wordsState.kind}` }, T(wordsState.kind === "sentences" ? T("Practise sentences") : T("Practise words")) + (dueNow ? ` (${dueNow})` : ""));
+  const practise = wordsState.kind !== "sentences" ? null : h("a", { class: "btn primary", href: `#/practice/${wordsState.list === "All" ? "" : encodeURIComponent(wordsState.list)}//${wordsState.kind}` }, T(wordsState.kind === "sentences" ? T("Practise sentences") : T("Practise words")) + (dueNow ? ` (${dueNow})` : ""));
   const withLists = catalog.books.filter((c) => c.words);
   const exportBtn = h("button", { class: "btn" }, T("Export CSV"));
   exportBtn.addEventListener("click", () => {
@@ -1482,17 +1483,20 @@ async function renderWords() {
     : null;
 
   const played = { id: wordsState.list === "All" ? "all" : "list:" + wordsState.list, cards: usable((await meaningsIn(saved.filter((w) => w.tr && !isSentence(w) && (wordsState.list === "All" || w.list === wordsState.list)), settings.target, classList)).filter(Boolean).map(fromSaved)) };
-  const noWords = !played.cards.length && withLists.length;
+  // Without enough words of their own, students play with the first class list.
+  const spareList = withLists.length && await classList(withLists[0].id);
+  const spare = spareList ? { id: "class:" + withLists[0].id, name: withLists[0].title, cards: usable(spareList.words.map((x) => fromClass(x, spareList.lang, settings.target))) } : null;
+  const learn = all.filter((w) => !isSentence(w) && (wordsState.list === "All" || w.list === wordsState.list));
   wrap.append(
     h("div", { class: "head-row" }, h("div", {}, h("h1", {}, T("Words")), h("p", { class: "lede" }, T("Everything you saved, with the sentence it came from."))),
-      h("div", { class: "row-actions" }, practise, exportBtn, deleteList)),
+      ),
     h("section", { class: "class-row" }, h("h2", { class: "shelf-title" }, T("Word games")),
-      noWords ? h("p", {}, T("You haven't saved any words yet, but you can already "), h("a", { href: "#/play/" + encodeURIComponent("class:" + withLists[0].id) }, T("play with a class word list")), ".")
-        : [gameTiles(played), h("p", {}, h("a", { href: "#/play/" + encodeURIComponent(played.id) }, T("Choose other words")))]),
+      scoreCard(h, await score()), gameTiles(played, { words: learn, spare }),
+      played.cards.length || spare ? h("p", {}, h("a", { href: "#/play/" + encodeURIComponent(played.cards.length ? played.id : spare.id) }, T("Choose other words"))) : null),
     withLists.length ? h("section", { class: "class-row" }, h("h2", { class: "shelf-title" }, T("Class word lists")), h("div", { class: "class-links" }, withLists.map((c) =>
       h("a", { class: "class-link card", href: "#/class/" + c.id }, cover(c, "tiny"), h("span", {}, h("strong", { lang: c.lang }, c.title), h("span", { class: "fine" }, shelves.find((s) => s.id === c.grade)?.name || "")))))) : null,
     h("h2", { class: "shelf-title" }, T("Your words and sentences")),
-    kinds, chips,
+    kinds, chips, h("div", { class: "row-actions list-actions" }, practise, exportBtn, deleteList),
     h("div", { class: "filters" }, search, bookSel, countEl),
     listEl);
   view.append(wrap);
@@ -1734,28 +1738,34 @@ async function gameSets() {
 // Quiz and Match need four words that share a language, for the wrong answers.
 const groupsOfFour = (cards) => { const n = {}; for (const c of cards) n[c.lang + c.target] = (n[c.lang + c.target] || 0) + 1; return cards.filter((c) => n[c.lang + c.target] >= 4); };
 const gameCards = (game, set) => (game.min > 1 ? groupsOfFour(set.cards) : set.cards);
-function gameTiles(set) {
-  return h("div", { class: "games" }, GAMES.map((g) => {
-    const ok = gameCards(g, set).length >= g.min;
-    return h(ok ? "a" : "div", { class: "game-card" + (ok ? "" : " off"), href: ok ? `#/play/${encodeURIComponent(set.id)}/${g.id}` : null },
-      h("strong", {}, T(g.name)), h("span", {}, ok ? T(g.text) : T("Needs at least {0} words.", g.min)));
-  }));
+/** The big buttons. `words` are the saved words for the flashcards, `spare` is played when there are too few words. */
+function gameTiles(set, { words = null, spare = null } = {}) {
+  const tile = (id, href, name, text, badge) => h(href ? "a" : "div", { class: `game-card g-${id}` + (href ? "" : " off"), href },
+    h("span", { class: "game-art", html: ART[id] }), h("strong", {}, name), h("span", { class: "game-text" }, text), badge ? h("span", { class: "game-badge num" }, badge) : null);
+  const due = words ? queue(words).length : 0, list = set.id.startsWith("list:") ? encodeURIComponent(set.id.slice(5)) : "";
+  return h("div", { class: "games" },
+    words ? tile("practice", words.length ? `#/practice/${list}//words` : null, T("Practise words"), !words.length ? T("Save words while you read, then practise them here.") : due ? T("Flashcards with your own words.") : T("All done for today!"), due ? String(due) : "") : null,
+    GAMES.map((g) => {
+      const own = gameCards(g, set).length >= g.min, from = own ? set : spare && gameCards(g, spare).length >= g.min ? spare : null;
+      return tile(g.id, from ? `#/play/${encodeURIComponent(from.id)}/${g.id}` : null, T(g.name), !from ? T("Needs at least {0} words.", g.min) : own ? T(g.text) : T("With words from {0}", from.name));
+    }));
 }
 async function renderPlay(setId, gameId) {
   const sets = await gameSets(), set = sets.find((s) => s.id === setId) || sets[0], game = GAMES.find((g) => g.id === gameId);
   if (!set) { view.append(h("div", { class: "wrap" }, h("h1", {}, T("Word games")), h("p", { class: "error" }, T("The words couldn't be loaded. Connect to the internet and try again.")))); return; }
   if (game && set.id === setId && gameCards(game, set).length >= game.min) {
-    play(game.id, gameCards(game, set), set, { h, icon, speak, view, closeIcon: I.close, speakIcon: I.speak, langNames: LANG_NAMES, setCleanup: (f) => { cleanup = f; } });
+    play(game.id, gameCards(game, set), set, { h, icon, speak, view, closeIcon: I.close, speakIcon: I.speak, langNames: LANG_NAMES, loud: () => !!settings.gameSound, setLoud: (on) => { settings.gameSound = on; saveSettings(); }, setCleanup: (f) => { cleanup = f; } });
     return;
   }
+  const mine = set.id === "all" || set.list ? (await db.getAll("words")).filter((w) => !isSentence(w) && (!set.list || w.list === set.list)) : null;
   const groups = [...new Set(sets.map((s) => s.group))];
   const pick = h("select", { "aria-label": T("Words to play with"), onchange: (e) => { location.replace("#/play/" + encodeURIComponent(e.target.value)); } },
     groups.map((g) => h("optgroup", { label: T(g) }, sets.filter((s) => s.group === g).map((s) => h("option", { value: s.id, selected: s === set }, `${s.name} (${s.cards.length})`)))));
   view.append(h("div", { class: "wrap" },
     h("a", { class: "backlink", href: "#/words" }, icon("back"), T("Words")),
-    h("h1", {}, T("Word games")),
+    h("h1", {}, T("Word games")), scoreCard(h, await score()),
     h("label", { class: "field game-set" }, h("span", {}, T("Play with")), pick),
-    gameTiles(set),
+    gameTiles(set, { words: mine }),
     set.group !== "Class word lists" && sets.leftOut ? h("p", { class: "fine" }, T(sets.leftOut === 1 ? T("{0} saved word is left out, because it has no meaning in {1}.") : T("{0} saved words are left out, because they have no meaning in {1}."), sets.leftOut, LANG_NAMES[settings.target])) : null,
     set.group !== "Class word lists" ? h("p", { class: "fine" }, T("Writing a word correctly in Type also counts for its flashcard.")) : null));
 }
@@ -1766,15 +1776,16 @@ async function renderPractice(listName, bookId = "", kind = "") {
   const cards = queue(pool), shown = new Map((await meaningsIn(cards.filter((w) => !isSentence(w)), settings.target, classList)).filter(Boolean).map((w) => [w.id, w]));
   const total = cards.length;
   let done = 0, again = 0;
-  const wrap = h("div", { class: "wrap practice" });
+  const wrap = h("div", { class: "wrap practice game g-practice" });
   view.append(wrap);
-  const finish = () => {
+  const finish = async () => {
+    const now = total ? await score() : null;
     wrap.textContent = "";
     const next = pool.filter((w) => w.srs && w.tr && w.srs.due > Date.now()).sort((a, b) => a.srs.due - b.srs.due)[0];
     const more = queue(pool).length;
     const when = next ? daysUntil(next.srs.due) : 0;
     wrap.append(h("div", { class: "empty" },
-      h("h1", {}, total ? T("Done for now") : pool.length ? T("Nothing to practise today") : T("No flashcards yet")),
+      total ? resultPanel(h, { title: T("Done for now"), gained: done * 5, now, loud: !!settings.gameSound }) : h("h1", {}, pool.length ? T("Nothing to practise today") : T("No flashcards yet")),
       h("p", { class: "lede" }, total ? T(again ? T("You went through {0} cards and repeated {1}.") : total === 1 ? T("You went through {0} card.") : T("You went through {0} cards."), total, again) : pool.length ? T(kind === "sentences" ? T("Your sentences are all up to date.") : T("Your words are all up to date.")) : kind === "sentences" ? T("Save sentences while you read.") : T("Save words while you read, or add a class list.")),
       next ? h("p", { class: "fine" }, T("Next cards {0}.", when <= 1 ? T("tomorrow") : T("in {0} days", when))) : null,
       h("div", { class: "row-actions" }, more ? h("button", { class: "btn primary", onclick: route }, T("Practise {0} more", more)) : null, h("a", { class: "btn" + (more ? "" : " primary"), href: back }, bookId ? "Back to texts" : T("Back to words")))));
@@ -1794,7 +1805,7 @@ async function renderPractice(listName, bookId = "", kind = "") {
       w.srs = schedule(w.srs, g);
       await db.put("words", w);
       cards.shift();
-      if (g === "again") { again++; cards.splice(Math.min(3, cards.length), 0, w); } else done++;
+      if (g === "again") { again++; cards.splice(Math.min(3, cards.length), 0, w); } else { done++; award(5); }
       step();
     };
     const preview = (g) => { const n = schedule(w.srs, g).ivl; return n === 1 ? T("tomorrow") : T("in {0} days", n); };

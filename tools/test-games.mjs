@@ -28,4 +28,8 @@ for (const [w, target, want] of [
   assert.ok(want === null ? r === null : want.test ? want.test(r?.tr) && r.target === target : r?.tr === want && r.target === target, `${w.word} ${target}: ${r?.tr}`);
 }
 assert.ok(alike({ full: "söylemek, demek" }, { full: "demek" })); assert.ok(!alike({ full: "ev" }, { full: "evlilik" })); assert.equal(brief("[with dative] in, inside"), "in");
+// Points and levels
+const { level, points, stars } = await import("../js/reward.js");
+assert.deepEqual(level(0), { n: 1, into: 0, need: 200 }); assert.deepEqual(level(199), { n: 1, into: 199, need: 200 }); assert.deepEqual(level(200), { n: 2, into: 0, need: 400 }); assert.deepEqual(level(650), { n: 3, into: 50, need: 600 });
+assert.deepEqual([1, 2, 6, 20].map((c) => points(c, false)), [10, 12, 20, 20]); assert.equal(points(9, true), 5); assert.deepEqual([1, .9, .7, .1].map(stars), [3, 3, 2, 1]);
 console.log("games: all passed");
