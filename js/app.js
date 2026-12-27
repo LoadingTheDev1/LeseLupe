@@ -3,9 +3,9 @@ import { importFile, buildSections, finalizeBook } from "./importers.js";
 import { loadPages, openPdf } from "./pages.js";
 import { joinPages } from "./pagetext.js";
 import { WORD_RE, wordAt, sentenceInBlocks, countWords } from "./text.js";
-import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, readyTranslation, cloudFits, wordInContext, aiLimited } from "./translate.js";
+import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, readyTranslation, cloudFits, explainWord, aiLimited } from "./translate.js";
 import * as engine from "./engine.js";
-import { lookup, toTurkish, englishStems, isPlain } from "./lemma.js";
+import { lookup, toTurkish, englishStems, isName } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
 import { textWords } from "./textwords.js";
 import { bookSize, endTurn, makePages, offsetIn, openAt, pageControls, pdfSize, rangeIn, splitsWords, turnPage } from "./flip.js";
@@ -174,7 +174,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v46"; // the same as VERSION in sw.js
+const APP = "leselupe-v47"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1241,7 +1241,6 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   const body = sheetFrame(h("div", { class: "sheet-title" }, h("span", { class: "w", lang: src }, word), posEl), () => speak(word, src), () => openWord(typed, original, rect, startAt, choice, ctxTr.asked));
   const mainEl = h("div", { class: "meaning" }, h("p", { class: "loading" }, T("Looking up…")));
   const extraEl = h("div", { class: "extra" });
-  const inEl = h("div", { class: "in-context", hidden: true });
   const ctxTr = h("div", { class: "ctx-tr" });
   const note = h("p", { class: "source-note" });
   const notes = new Set();
@@ -1256,7 +1255,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     hint.hidden = !hint.childNodes.length;
   };
   drawHint(fix);
-  body.append(hint, inEl, mainEl, extraEl, await saveControls(() => entry),
+  body.append(hint, mainEl, extraEl, await saveControls(() => entry),
     h("div", { class: "ctx" }, h("p", { class: "ctx-src", lang: src }, shown.replace(/^[–—-]\s*/, "")), meant ? h("p", { class: "fine", lang: src }, "Corrected: " + sentence) : null, src === tgt ? null : ctxTr), note);
   if (token !== lookupToken) return;
   placeSheet(rect);
@@ -1271,47 +1270,6 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
       if (free && token === lookupToken && !ctxTr.run) show();
     })().catch(() => {});
   }
-
-  // The AI reads the word in its sentence. The dictionary is there at once and stays as the second opinion, or the only one offline.
-  let ai = null, dict = null;
-  const bare = (s) => plainKey(s).replace(/^(der|die|das|to) /, "");
-  const settle = () => {
-    if (!ai || !dict || token !== lookupToken) return;
-    const split = dict.kind === "separable" && bare(dict.lemma).endsWith(bare(ai.base)); // "steigt … aus": the dictionary is better at putting these together
-    const same = split || !dict.lemma || (" " + bare(ai.base) + " ").includes(" " + bare(dict.lemma) + " ");
-    entry.tr = ai.meaning; entry.uncertain = false;
-    entry.lemma = ai.base.toLowerCase() === word.toLowerCase() ? "" : ai.base;
-    if (!same) { entry.def = ""; entry.pos = ""; posEl.textContent = ""; }
-    mainEl.classList.add("second"); // smaller, below the meaning in the sentence
-    mainEl.querySelector(".unsure")?.remove();
-    const base = mainEl.querySelector(".lemma");
-    if (same && base) { // the dictionary knows the article
-      if ((split || bare(ai.base) === bare(dict.lemma)) && !/^sich /.test(ai.base)) { inEl.querySelector(".lemma")?.remove(); inEl.append(base); entry.lemma = dict.shown === word ? "" : dict.shown; } else base.remove();
-    }
-    mainEl.hidden = extraEl.hidden = !same;
-    if (!mainEl.childNodes.length) mainEl.hidden = true;
-    else mainEl.prepend(h("p", { class: "small-label" }, T("In the dictionary")));
-    placeSheet(rect);
-  };
-  // Words with one clear meaning don't need the AI, which has a daily limit. That is known once the dictionary has answered.
-  let decide, wanted = false;
-  const usesAI = () => wanted && settings.cloud && navigator.onLine;
-  const asking = new Promise((ok) => { decide = ok; }).then((plain) => {
-    if (plain || token !== lookupToken || src === tgt || !cloudFits(src, tgt)) return null;
-    wanted = true;
-    if (settings.cloud && navigator.onLine) { inEl.hidden = false; inEl.replaceChildren(h("p", { class: "loading" }, T("Reading the sentence…"))); }
-    return wordInContext(word, full, at ?? full.indexOf(word), src, tgt, settings, () => token === lookupToken);
-  });
-  asking.then((r) => {
-    if (token !== lookupToken) return;
-    inEl.hidden = !r; inEl.textContent = "";
-    if (!r) { if (usesAI() && aiLimited()) addNote(T("Today's AI limit is used up, so this is only the dictionary")); return placeSheet(rect); }
-    ai = r;
-    inEl.append(h("p", { class: "small-label" }, T("In this sentence")), h("p", { class: "main-tr", lang: tgt }, r.meaning), bare(r.base) === word.toLowerCase() && r.base.toLowerCase() === word.toLowerCase() ? "" : h("p", { class: "lemma" }, T("Base form: "), h("b", { lang: src }, r.base)));
-    addNote(engineNote("ai"));
-    settle();
-    placeSheet(rect);
-  });
 
   const offline = ["de", "en", "tr"].includes(src);
   if (fix?.kind === "slang" && !choice) {
@@ -1333,9 +1291,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   }
   if (token !== lookupToken) return;
   const inClass = await classHit(word, found?.lemma, ...(src === "en" ? englishStems(word) : []));
-  const plain = /^(noun|adj)/.test(inClass?.pos || "") || (src === "de" && await isPlain(word, found, turkish, tgt).catch(() => false));
   if (token !== lookupToken) return;
-  decide(plain);
 
   // In a book a suggestion appears only when the word is unknown.
   if (!student && !found && !turkish.length && offline) { const f = await fixWord(word, src).catch(() => null); if (token !== lookupToken) return; if (f?.kind === "typo") drawHint({ ...f, sure: false }); }
@@ -1365,20 +1321,47 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     if (!entry.tr) entry.tr = found.kind === "compound" ? defs.join(" + ") : defs[0];
     mainEl.append(h("ol", { class: "senses" }, defs.map((d) => h("li", {}, d))));
   }
-  // No Turkish entry: translate the word itself when a translator is ready.
-  const missing = !entry.tr && src !== tgt, known = missing && !!(await asking);
-  if (token !== lookupToken) return;
-  if (missing && !known) {
-    const base = found?.lemma || word; // the small model invents words, so it is only asked when the dictionary has nothing at all
-    let r = null, err = null;
-    if (!defs.length) try { r = await translate(base, src, tgt, settings, { local: true }); } catch (e) { err = e; }
-    if (token !== lookupToken) return;
-    if (r) { entry.tr = r.text; guessed = true; mainEl.append(h("p", { class: "main-tr", lang: tgt }, r.text)); addNote(engineNote(r.engine)); }
-    else if (defs.length) entry.tr = defs[0];
-    else if (failed && !navigator.onLine) mainEl.append(h("p", { class: "err" }, T("This part of the dictionary isn't on your device yet. Connect once, or download everything in Settings.")));
-    else mainEl.append(h("p", {}, T("Not in the dictionary. It may be a name.")), err instanceof NeedsDownload ? h("p", { class: "fine" }, T("Translating the whole sentence can help.")) : null);
-  } else if (!missing && !entry.tr && !defs.length) mainEl.append(h("p", {}, failed ? T("The dictionary couldn't be reached.") : T("Not in the dictionary. It may be a name.")));
   if (defs.length && tgt !== "en" && src !== tgt) extraEl.append(h("p", { class: "fine" }, h("b", {}, T("English: ")), entry.def));
+  // The dictionary has no meaning in this language: the AI is asked, once for everyone.
+  const missing = !entry.tr && src !== tgt;
+  if (missing) {
+    const sure = found && (!found.uncertain || found.kind === "compound"), base = sure ? found.lemma : word;
+    let r = null, err = null, info = null;
+    if (!isName(found) && cloudFits(src, tgt)) {
+      const line = settings.cloud && navigator.onLine ? h("p", { class: "loading" }, T("Asking the AI…")) : null;
+      if (line) { mainEl.append(line); placeSheet(rect); }
+      info = await explainWord(base, src, tgt, settings, () => token === lookupToken);
+      if (token !== lookupToken) return;
+      line?.remove();
+      if (!info && line && aiLimited()) addNote(T("Today's AI limit is used up, so this is only the dictionary"));
+    }
+    if (info?.meaning) {
+      entry.tr = info.meaning;
+      if (!sure) { // the dictionary had no base form, or only a guess
+        const plain = (x) => plainKey(x).replace(/^(der|die|das|to|sich) /, "");
+        if (found && plain(info.base) !== plain(found.lemma)) { extraEl.textContent = ""; entry.def = ""; entry.pos = ""; posEl.textContent = ""; found = null; }
+        mainEl.querySelector(".lemma")?.remove();
+        entry.lemma = info.base.toLowerCase() === word.toLowerCase() ? "" : info.base;
+        if (entry.lemma) mainEl.append(h("p", { class: "lemma" }, T("Base form: "), h("b", { lang: src }, info.base)));
+        guessed = false;
+      }
+      mainEl.append(h("p", { class: "main-tr", lang: tgt }, info.meaning));
+      addNote(engineNote("ai"));
+    } else {
+      // The small model invents words, so it is only asked when nothing else has an answer.
+      if (!defs.length && !info) {
+        const line = h("p", { class: "loading" }, T("Translating…"));
+        mainEl.append(line);
+        try { r = await translate(base, src, tgt, settings, { local: true }); } catch (e) { err = e; }
+        line.remove();
+      }
+      if (token !== lookupToken) return;
+      if (r) { entry.tr = r.text; guessed = true; mainEl.append(h("p", { class: "main-tr", lang: tgt }, r.text)); addNote(engineNote(r.engine)); }
+      else if (defs.length) entry.tr = defs[0];
+      else if (failed && !navigator.onLine) mainEl.append(h("p", { class: "err" }, T("This part of the dictionary isn't on your device yet. Connect once, or download everything in Settings.")));
+      else mainEl.append(h("p", {}, T("Not in the dictionary. It may be a name.")), err instanceof NeedsDownload ? h("p", { class: "fine" }, T("Translating the whole sentence can help.")) : "");
+    }
+  } else if (!entry.tr && !defs.length) mainEl.append(h("p", {}, failed ? T("The dictionary couldn't be reached.") : T("Not in the dictionary. It may be a name.")));
 
   entry.uncertain = guessed;
   if (found && whyText(found)) extraEl.append(h("p", { class: "fine" }, whyText(found)));
@@ -1389,8 +1372,6 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   if (found) addNote(T("Dictionary: Wiktionary") + (turkish.length ? T(" and FreeDict") : ""));
   else if (turkish.length) addNote(T("Dictionary: FreeDict"));
   if (!offline) addNote(T("Looked up online"));
-  dict = { kind: found?.kind, lemma: found?.lemma || "", shown: entry.lemma || word };
-  settle();
   placeSheet(rect);
 }
 
@@ -2076,7 +2057,7 @@ async function renderSettings() {
   const online = h("fieldset", { class: "card pad" }, h("legend", {}, T("Online translation")),
     check(T("Better translations by AI"), !!settings.cloud, (v) => { settings.cloud = v; saveSettings(); }),
     h("p", {}, T("Heads up: the AI can mess up, especially with old German books")),
-    h("p", { class: "fine" }, T("Words you tap (with their sentence) and sentences you translate are sent to Leselupe's server at Cloudflare and saved there for everyone, without your name. To count the daily limit, your device sends a random number. Your books are never sent. When this is off or you're offline, the dictionary and the translator on your device are used, which are less exact.")),
+    h("p", { class: "fine" }, T("Sentences you translate and words the dictionary doesn't know are sent to Leselupe's server at Cloudflare and saved there for everyone, without your name. To count the daily limit, your device sends a random number. Your books are never sent. When this is off or you're offline, the dictionary and the translator on your device are used, which are less exact.")),
     check(T("Use MyMemory when on-device translation isn't available"), !!settings.online, (v) => { settings.online = v; saveSettings(); }),
     h("p", { class: "fine" }, T("This sends the word or sentence to MyMemory, a free service with a daily limit. It's off unless you turn it on.")),
     h("p", { class: "kv fine" }, h("span", {}, T("Used today")), h("span", { class: "num" }, T("{0} of about {1} characters", used.toLocaleString(locale()), limit.toLocaleString(locale())))),

@@ -155,23 +155,16 @@ export async function readyTranslation(text, src, tgt, file) {
   return (await db.get("cache", `ai1|${src}|${tgt}|${sentenceKey(text)}`).catch(() => null))?.v || null;
 }
 
-/** What a word means in its sentence, from the AI: {base, meaning}. Null when it isn't available, so the dictionary has to do. `at` is the word's place in the sentence. */
-export async function wordInContext(word, sentence, at, src, tgt, settings, still = () => true) {
-  if (!cloudFits(src, tgt) || !(at >= 0) || sentence.slice(at, at + word.length) !== word) return null;
-  let from = 0, to = sentence.length; // very long sentences are cut around the word
-  if (to > 400) {
-    if (at > 200) from = sentence.indexOf(" ", at - 200) + 1;
-    if (from > at) from = at;
-    if (from + 400 < to) to = Math.max(at + word.length, sentence.lastIndexOf(" ", from + 400));
-  }
-  const text = sentence.slice(from, to), key = `aw1|${src}|${tgt}|${at - from}|${word}|${text}`;
-  const hit = await db.get("cache", key).catch(() => null);
+/** What a word means, from the AI, for words the dictionary has nothing for: {base, meaning}, with an empty meaning for a name. Null when the AI isn't available. */
+export async function explainWord(word, src, tgt, settings, still = () => true) {
+  if (!cloudFits(src, tgt)) return null;
+  const key = `aw2|${src}|${tgt}|${word}`, hit = await db.get("cache", key).catch(() => null);
   if (hit) return hit.v;
   if (!settings.cloud || !navigator.onLine) return null;
   await new Promise((ok) => setTimeout(ok, 250)); // a window closed again at once was a slip of the finger
   if (!still()) return null;
   try {
-    const { base, meaning } = await wordOnline(text, word, at - from, src, tgt), v = { base, meaning };
+    const { base, meaning } = await wordOnline(word, src, tgt), v = { base, meaning: meaning || "" };
     limited = false;
     db.put("cache", { k: key, v, t: Date.now() }).catch(() => {});
     return v;

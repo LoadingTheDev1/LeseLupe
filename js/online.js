@@ -83,8 +83,8 @@ export async function fetchBook(id, onProgress = () => {}) {
 
 /** A sentence in Turkish or English from the server. Fails quickly, so the translator on the device can take over. */
 export async function translateOnline(text, from, to) { return (await askServer("/translate", { text, from, to })).text; }
-/** What a word means in its sentence: {base, meaning}. */
-export async function wordOnline(text, word, at, from, to) { return askServer("/word", { text, word, at, from, to }, "meaning"); }
+/** What a word means: {base, meaning}. Only the word is sent. */
+export async function wordOnline(word, from, to) { return askServer("/word", { word, from, to }, "base"); }
 async function askServer(path, body, wants = "text") {
   let device = await db.kvGet("device").catch(() => null);
   if (!device) { device = crypto.randomUUID(); await db.kvSet("device", device).catch(() => {}); } // only for the daily limit; not kept with the sentence
