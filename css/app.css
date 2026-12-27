@@ -271,7 +271,7 @@ legend + * { clear: both; }
 .dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 22px; border: 0; border-top: 8px solid var(--hero); border-radius: var(--radius); background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
 .dialog::backdrop { background: rgba(8, 18, 16, 0.45); }
 .dialog h2 { margin-bottom: 14px; overflow-wrap: anywhere; }
-.dialog select { width: 100%; }
+.dialog select, .dialog input.wide { width: 100%; }
 .fields { display: grid; gap: 14px; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .dialog-actions .ghost.danger { margin-right: auto; padding-left: 0; }

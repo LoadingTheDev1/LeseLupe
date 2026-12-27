@@ -164,7 +164,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v33"; // the same as VERSION in sw.js
+const APP = "leselupe-v34"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1074,10 +1074,33 @@ async function listNames() {
   return lists;
 }
 
+const plainName = (s) => s.trim().toLocaleLowerCase(locale());
+/** Makes a list and returns its name. If there already is one with this name, that one is used. */
+async function makeList(name) {
+  const old = (await listNames()).find((n) => [n, listLabel(n)].some((x) => plainName(x) === plainName(name)));
+  if (old) return old;
+  await db.put("lists", { name: name.trim(), createdAt: Date.now() });
+  return name.trim();
+}
+const canName = (s) => !!s.trim() && ![plainName("All"), plainName(T("All"))].includes(plainName(s)); // "All" is the tab with every word
+/** Asks for the name of a new list. Returns the list, or "" if the reader changed their mind. */
+async function askNewList(label) {
+  const input = h("input", { class: "wide", placeholder: T("New list name"), "aria-label": T("New list name"), maxlength: 40, autocomplete: "off" });
+  const answer = dialog(T("New list"), input, [{ label: T("Cancel"), value: "" }, { label, value: "ok", class: "primary" }]);
+  const ok = input.closest("dialog").querySelector(".primary"), check = () => { ok.disabled = !canName(input.value); };
+  input.addEventListener("input", check);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); ok.click(); } });
+  check();
+  return (await answer) === "ok" ? makeList(input.value) : "";
+}
+/** The choices of a list menu, with "+ New list" at the end. */
+const listOptions = (lists, chosen) => [...lists.map((n) => h("option", { value: n, selected: n === chosen }, listLabel(n))), h("option", { value: "", "data-new": "1" }, T("+ New list"))];
+const wantsNew = (sel) => !!sel.selectedOptions[0]?.dataset.new;
+
 async function saveControls(getEntry) {
   const lists = await listNames();
   if (!lists.includes(settings.lastList)) settings.lastList = "My words";
-  const sel = h("select", { class: "list-sel", "aria-label": T("Word list") }, lists.map((n) => h("option", { value: n, selected: n === settings.lastList }, listLabel(n))));
+  const sel = h("select", { class: "list-sel", "aria-label": T("Word list") }, listOptions(lists, settings.lastList));
   const btn = h("button", { class: "btn primary small save" }, icon("star"), T("Save"));
   let savedId = null;
   async function refresh() {
@@ -1088,7 +1111,16 @@ async function saveControls(getEntry) {
     btn.classList.toggle("on", !!savedId);
     btn.lastChild.textContent = savedId ? T("Saved") : T("Save");
   }
-  sel.addEventListener("change", () => { settings.lastList = sel.value; saveSettings(); refresh(); });
+  sel.addEventListener("change", async () => {
+    if (!wantsNew(sel)) { settings.lastList = sel.value; saveSettings(); refresh(); return; }
+    sel.value = settings.lastList;
+    const name = await askNewList(T("Create and save"));
+    if (!name) return;
+    settings.lastList = name; saveSettings();
+    sel.replaceChildren(...listOptions(await listNames(), name));
+    await refresh();
+    if (!savedId) btn.click();
+  });
   btn.addEventListener("click", async () => {
     if (savedId) {
       await db.del("words", savedId);
@@ -1319,10 +1351,10 @@ async function openText(text, range, label) {
   await translateInto(out, text, src, tgt, token, (r) => { entry.tr = entry.sentenceTr = r.text; entry.uncertain = !!r.uncertain; note.textContent = engineNote(r.engine); }, () => placeSheet(rect));
 }
 
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.hidden) closeSheet(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.hidden && !document.querySelector("dialog[open]")) closeSheet(); });
 document.addEventListener("pointerdown", (e) => {
   if (sheet.hidden) return;
-  if (sheet.contains(e.target) || (e.target.closest && e.target.closest("#page, .sel-btn, .pdf-paper.tap"))) return;
+  if (sheet.contains(e.target) || (e.target.closest && e.target.closest("#page, .sel-btn, .pdf-paper.tap, dialog"))) return;
   closeSheet();
 });
 window.addEventListener("resize", () => { if (!sheet.hidden) sheet.classList.toggle("bottom", window.matchMedia("(max-width: 700px)").matches); });
@@ -1359,9 +1391,8 @@ async function renderWords() {
       if (input.hidden) { input.hidden = false; input.focus(); return; }
       const name = input.value.trim();
       if (!name) { input.focus(); return; }
-      await db.put("lists", { name, createdAt: Date.now() });
-      wordsState.list = name;
-      settings.lastList = name;
+      if (!canName(name)) { input.select(); return; }
+      wordsState.list = settings.lastList = await makeList(name);
       saveSettings();
       route();
     });
@@ -1386,8 +1417,11 @@ async function renderWords() {
       return;
     }
     for (const w of items) {
-      const move = h("select", { "aria-label": T("Move to list") }, lists.map((n) => h("option", { value: n, selected: n === w.list }, listLabel(n))));
-      move.addEventListener("change", async () => { w.list = move.value; await db.put("words", w); toast(T("Moved to {0}", listLabel(w.list))); route(); });
+      const move = h("select", { "aria-label": T("Move to list") }, listOptions(lists, w.list));
+      move.addEventListener("change", async () => {
+        let to = move.value;
+        if (wantsNew(move)) { move.value = w.list; to = await askNewList(T("Create and move")); if (!to) return; }
+        w.list = to; await db.put("words", w); toast(T("Moved to {0}", listLabel(w.list))); route(); });
       const del = h("button", { class: "icon-btn", "aria-label": T("Delete {0}", w.word), html: I.close });
       del.addEventListener("click", async () => { await db.del("words", w.id); toast(T("Deleted “{0}”", w.word)); route(); });
       listEl.append(h("li", { class: "wcard" },
