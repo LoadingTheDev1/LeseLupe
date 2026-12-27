@@ -303,6 +303,8 @@ async function checkCopies(book, catalogId) {
     if (!c || c.blocks.length !== book.blocks.length || c.blocks.map((x) => x.s).join("\n") !== text) continue;
     if (book.pdf && !c.pdf && text) return { how: "replace", book: b }; // imported as text before; now it gets its pages
     if (!!c.pdf !== !!book.pdf || (!text && !sameBytes(c.pdf, book.pdf))) continue;
+    // The same text, but now with titles that an older version of the app didn't find: update it.
+    if (c.blocks.some((x, i) => !!x.h !== !!book.blocks[i].h || !!x.g !== !!book.blocks[i].g)) return { how: "replace", book: b };
     return { how: "same", book: b };
   }
   const old = catalogId && mine.filter((b) => b.catalogId === catalogId).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
