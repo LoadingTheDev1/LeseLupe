@@ -100,12 +100,31 @@ export async function prepare(from, to) {
   } finally { if (!--busy) goal = 0; }
   keepEngine().catch(() => {});
 }
+// The small English-Turkish model trips over quotation marks and "go on" ("Willst du weitergehen?" became " demek istiyor musun").
+/** English (from the first step or from the book) made easier for the Turkish step: {text, quoted}. */
+export function easeEnglish(text) {
+  const inner = /^\s*[“”"„»«‘‚]([^“”"„»«]+)[”“"«»’]\s*$/u.exec(text);
+  const plain = (inner ? inner[1] : text).trim()
+    .replace(/\b([Gg])o on(?=\s*[?.!,"”]|\s*$)/g, (m, g) => (g === 'G' ? 'Continue' : 'continue'))
+    .replace(/^You want to ([^?.!]*\?)/, 'Do you want to $1');
+  return { text: plain, quoted: !!inner };
+}
+/** The Turkish without the dialogue dash the model likes to add, and with the quotation marks back. */
+export function finishTurkish(text, quoted, source = '') {
+  const t = /^\s*[-–—]/.test(source) ? text.trim() : text.trim().replace(/^[-–]\s+/, '');
+  return quoted && t ? `“${t}”` : t;
+}
 export async function translate(text, from, to) {
   if (from === to) return { text, uncertain: false };
   await prepare(from, to);
   const r = route(from, to);
-  const models = r.map(p => { const [from, to] = p.split('-'); return { from, to }; });
-  const [out] = await call('translate', { models, texts: [{ text, html: false, qualityScores: false }] });
+  const step = async (pair, t) => { const [from, to] = pair.split('-'); return (await call('translate', { models: [{ from, to }], texts: [{ text: t, html: false, qualityScores: false }] }))[0]; };
+  let out = { target: { text } };
+  for (const p of r) {
+    const e = p === 'en-tr' ? easeEnglish(out.target.text) : null;
+    out = await step(p, e ? e.text : out.target.text);
+    if (e) out = { target: { text: finishTurkish(out.target.text, e.quoted, text) } };
+  }
   if (!out.target.text.trim() && /\p{L}/u.test(text)) { reset(new Error('Translation engine restarted')); throw new Error('empty translation'); }
   return { text: out.target.text, uncertain: r.length > 1 };
 }

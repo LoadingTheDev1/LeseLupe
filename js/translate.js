@@ -185,7 +185,7 @@ export async function translate(text, src, tgt, settings, { online = settings.on
       return v;
     } catch (e) { noteLimit(e); /* no connection or the limit is reached: the translator on the device takes over */ }
   }
-  const key = `t3|${src}|${tgt}|${text}`;
+  const key = `t4|${src}|${tgt}|${text}`;
   const hit = await db.get("cache", key).catch(() => null);
   if (hit?.v?.text?.trim()) return hit.v;
   let result = null, lastErr = null;
