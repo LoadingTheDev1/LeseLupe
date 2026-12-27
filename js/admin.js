@@ -40,12 +40,17 @@ export async function renderAdmin(ui) {
     const reset = new Date(); reset.setUTCHours(24, 0, 0, 0);
     const min = Math.max(1, Math.ceil((reset - Date.now()) / 60000)), left = min < 60 ? `${min} ${T("min")}` : `${Math.floor(min / 60)} ${T("h")} ${min % 60} ${T("min")}`;
     const n = (x) => x.toLocaleString(locale());
+    const at = reset.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
     return h("section", { class: "card pad" }, h("h2", { class: "shelf-title" }, T("AI translations")),
-      h("p", {}, h("strong", {}, T("{0} of {1}", n(tr.today), n(tr.perDay))), T(" used today")),
+      tr.ai === "limit" ? h("p", { class: "err" }, h("strong", {}, T("Used up right now.")), " ", T("Cloudflare's free part is empty, so MyMemory and the dictionary are stepping in."))
+        : tr.ai === "server" ? h("p", { class: "err" }, T("The AI isn't answering right now."))
+        : tr.ai === "ok" ? h("p", {}, h("strong", {}, T("The AI is working."))) : null,
+      h("p", {}, h("strong", {}, T("{0} of {1}", n(tr.today), n(tr.perDay))), T(" used today through the app")),
       h("p", {}, T("{0} sentences, {1} single words", n(tr.sentences ?? tr.today - (tr.words || 0)), n(tr.words || 0))),
       h("div", { class: "bar" }, h("span", { style: { width: Math.min(100, (100 * tr.today) / tr.perDay) + "%" } })),
-      h("p", {}, T("Resets at {0}, in {1}", reset.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }), left)),
+      h("p", {}, tr.ai === "limit" ? T("Normally back at {0}, in {1}. It can take longer.", at, left) : T("Resets at {0}, in {1}", at, left)),
       h("p", { class: "fine" }, T("{0} words and sentences saved in total. Saved ones don't count again, and the books built into the app (Emilia Galotti, Der zerbrochene Krug) aren't counted here.", n(tr.saved))),
+      h("p", { class: "fine" }, T("This only counts what went through the app. Tests on the same Cloudflare account use up the free part too, so it can be empty earlier.")),
       tr.mymemory ? [h("h2", { class: "shelf-title" }, T("MyMemory (when the AI can't answer)")),
         h("p", {}, h("strong", {}, T("{0} of {1}", n(tr.mymemory.today), n(tr.mymemory.perDay))), T(" characters used today with the project's email")),
         h("div", { class: "bar" }, h("span", { style: { width: Math.min(100, (100 * tr.mymemory.today) / tr.mymemory.perDay) + "%" } })),

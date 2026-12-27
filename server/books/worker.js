@@ -65,6 +65,11 @@ async function count(env, device, kind) {
 }
 /** "limit" when the free allowance is used up (Cloudflare's error 4006), "server" when both models are down. */
 const why = (e) => ([e, ...(e?.errors || [])].some((x) => /4006|daily free allocation/i.test(String(x?.message ?? x))) ? "limit" : "server");
+/** For the admin page: does the AI answer right now? "ok", "limit" or "server". The app's own count can't tell, because everything on the Cloudflare account shares one free allowance. Costs next to nothing. */
+const askIfAlive = (env) => Promise.race([
+  env.AI.run(MODEL, { messages: [{ role: "user", content: "Hi" }], max_tokens: 1, chat_template_kwargs: { enable_thinking: false } }).then(() => "ok", why),
+  new Promise((ok) => setTimeout(ok, 5000, "server")),
+]);
 /** The second model steps in when the first is slow or down. It costs three times as much. */
 async function askModel(env, system, user, max) {
   const run = async (model) => {
@@ -163,7 +168,7 @@ export default {
         const saved = await env.DB.prepare("SELECT COUNT(*) AS n FROM translations").first("n"), { results: days } = await env.DB.prepare("SELECT day, n FROM usage WHERE who = '' ORDER BY day DESC LIMIT 7").all();
         const sent = async (who) => (await env.DB.prepare("SELECT n FROM usage WHERE day = ? AND who = ?").bind(today(), who).first("n")) || 0;
         const all = days.find((d) => d.day === today())?.n || 0, words = await sent("w");
-        return reply(200, { permissions: results, translations: { saved, perDay: PER_DAY, today: all, words, sentences: all - words, days, mymemory: { email: !!text(env.MYMEMORY_EMAIL, 200, 5), today: await sent("m"), free: await sent("f"), perDay: 50000 } } });
+        return reply(200, { permissions: results, translations: { ai: await askIfAlive(env), saved, perDay: PER_DAY, today: all, words, sentences: all - words, days, mymemory: { email: !!text(env.MYMEMORY_EMAIL, 200, 5), today: await sent("m"), free: await sent("f"), perDay: 50000 } } });
       }
       if (req.method === "POST" && piece) {
         const data = await req.text();

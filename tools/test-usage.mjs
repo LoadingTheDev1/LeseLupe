@@ -23,7 +23,7 @@ const DB = { prepare(sql) {
   return q;
 } };
 let answer = "", asked = [];
-const AI = { run: async (model, { messages }) => { asked.push(messages[1].content); if (answer instanceof Error) throw answer; return { response: answer }; } };
+const AI = { run: async (model, { messages }) => { asked.push(messages.at(-1).content); if (answer instanceof Error) throw answer; return { response: answer }; } };
 const yes = { limit: async () => ({ success: true }) }, env = { DB, AI, LOGIN: yes, TRANSLATE: yes, ADMIN_PASSWORD: "only a test password" };
 const post = async (path, body) => { const r = await worker.fetch(new Request("https://x.test" + path, { method: "POST", headers: { Origin: "http://localhost:1", "Content-Type": "application/json" }, body: JSON.stringify(body) }), env); return [r.status, await r.json()]; };
 const count = (who) => usage.find((u) => u.who === who)?.n || 0;
@@ -76,4 +76,9 @@ for (const [n, email] of [[40, false], [25, true], [35, true]]) assert.deepEqual
 for (const bad of [{}, { n: 0, email: true }, { n: 1.5, email: true }, { n: 5000, email: true }, { n: "9", email: true }, { n: 9 }]) assert.equal((await post("/used", bad))[0], 400, JSON.stringify(bad));
 const now = (await (await worker.fetch(new Request("https://x.test/admin", { headers: { Origin: "http://localhost:1", Authorization: "Bearer " + token } }), env)).json()).translations;
 assert.deepEqual(now.mymemory, { email: true, today: 60, free: 40, perDay: 50000 }); assert.equal(now.today, total); // apart from the AI's count
+// The admin page says whether the AI really answers: the app's count can be low while the account's free part is empty.
+const alive = async () => (await (await worker.fetch(new Request("https://x.test/admin", { headers: { Origin: "http://localhost:1", Authorization: "Bearer " + token } }), env)).json()).translations.ai;
+answer = "Hi"; assert.equal(await alive(), "ok");
+answer = new Error("4006: you have used up your daily free allocation of 10,000 neurons"); assert.equal(await alive(), "limit");
+answer = new Error("down"); assert.equal(await alive(), "server"); assert.equal(count(""), total);
 console.log("usage: all passed");
