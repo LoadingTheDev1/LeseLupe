@@ -78,6 +78,7 @@ js/recognize.js           matches an imported file to the school list
 js/lemma.js, dictionary.js   base forms and the offline dictionary
 js/engine.js, translate.js   sentence translation
 js/spell.js, fix.js       typo correction, with word lists from tools/build-spell.py
+js/common.js              hand-written meanings for the most common words (corrects FreeDict)
 js/everyday.js            hand-written meanings for everyday words and slang
 js/games.js, gamelogic.js    the word games
 js/admin.js, online.js      the admin page, and books that are online for everyone

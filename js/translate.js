@@ -10,6 +10,7 @@ import * as db from "./db.js";
 import * as engine from "./engine.js";
 import { translateOnline, wordOnline, BOOKS_URL } from "./online.js";
 import { sentenceKey } from "./text.js";
+import { EN_IRREGULAR } from "./lemma.js";
 
 // Read when shown, so the names follow the language of the site.
 const LANGS = {
@@ -216,11 +217,11 @@ function htmlToText(html) {
   return (doc.body.textContent || "").replace(/\s+/g, " ").trim();
 }
 function formOfTarget(html) {
-  if (!/form-of|inflection of|plural of|participle of|singular of|form of|genitive|dative|accusative|superlative|comparative/i.test(html)) return null;
-  const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
-  const link = doc.querySelector(".form-of-definition-link a, i.mention a, a[title]");
-  const t = link && (link.getAttribute("title") || link.textContent);
-  return t ? t.replace(/#.*$/, "").trim() : null;
+  const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html"), form = doc.querySelector(".form-of-definition");
+  // Only real forms ("plural of", "past of"). "Synonym of domesticated" under "kitchen" is another word, and links to the glossary only explain grammar.
+  if (!form || !/\b(plural|singular|participle|gerund|past|preterite|tense|person|comparative|superlative|inflection|genitive|dative|accusative|definite|imperative|subjunctive|possessive)\b/i.test(form.textContent) || /^\W*(synonym|alternative|abbreviation|clipping|obsolete|archaic|misspelling|diminutive)/i.test(form.textContent)) return null;
+  const link = form.querySelector(".form-of-definition-link a"), t = link && (link.getAttribute("title") || link.textContent);
+  return t && !/:/.test(t) ? t.replace(/#.*$/, "").trim() : null;
 }
 async function wiktionaryRaw(word) {
   return cached(`w|${word}`, async () => {
@@ -240,9 +241,10 @@ function entriesFor(data, lang) {
       const f = formOfTarget(d.definition);
       if (f && !formOf) formOf = f;
       const t = htmlToText(d.definition);
-      if (t) texts.push(t);
+      if (t && !/^ISO \d/.test(t)) texts.push(t); // "see" is also a language code
     }
-    return { pos: e.partOfSpeech || "", defs: texts.slice(0, 4), formOf };
+    const plain = texts.filter((t) => !/^Synonym of \p{Lu}/u.test(t)); // "Synonym of Tits building"
+    return { pos: e.partOfSpeech || "", defs: (plain.length ? plain : texts).slice(0, 4), formOf };
   }).filter((e) => e.defs.length);
 }
 
@@ -257,7 +259,9 @@ export async function lookupWord(word, lang) {
     if (entries.length) { found = entries; used = v; break; }
   }
   if (!found) return null;
-  const lemma = found.find((e) => e.formOf)?.formOf || null;
+  // "building" is first of all a noun and only then a form of "build". But "saw" is nearly always "see", not the tool.
+  const irregular = lang === "en" && Object.hasOwn(EN_IRREGULAR, used.toLowerCase()) ? EN_IRREGULAR[used.toLowerCase()] : null;
+  const lemma = irregular || found[0].formOf;
   let lemmaEntries = [];
   if (lemma && lemma.toLowerCase() !== used.toLowerCase()) {
     try {

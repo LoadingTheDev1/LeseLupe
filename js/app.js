@@ -174,7 +174,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v47"; // the same as VERSION in sw.js
+const APP = "leselupe-v48"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1324,6 +1324,32 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   if (defs.length && tgt !== "en" && src !== tgt) extraEl.append(h("p", { class: "fine" }, h("b", {}, T("English: ")), entry.def));
   // The dictionary has no meaning in this language: the AI is asked, once for everyone.
   const missing = !entry.tr && src !== tgt;
+  let fromAI = false;
+  const doubtBox = () => {
+    // The base form may be the mistake, so the word is sent as it stands in the book. Only split verbs and compounds go in their full form.
+    const ask = !found ? word : ["separable", "compound"].includes(found.kind) ? found.lemma : /^\p{Lu}/u.test(word) && /^\p{Ll}/u.test(found.lemma) ? word[0].toLowerCase() + word.slice(1) : word;
+    const box = h("div", { class: "doubt" }), btn = h("button", { class: "linklike", type: "button", onclick: async () => {
+      box.replaceChildren(h("p", { class: "loading" }, T("Asking the AI…"))); placeSheet(rect);
+      const r = await explainWord(ask, src, tgt, settings, () => token === lookupToken);
+      if (token !== lookupToken) return;
+      if (!r) box.replaceChildren(h("p", { class: "fine" }, aiLimited() && navigator.onLine ? T("Today's AI limit is used up. Try again later.") : T("The AI can't be reached right now. Try again later.")));
+      else if (!r.meaning) box.replaceChildren(h("p", { class: "fine" }, T("The AI doesn't know a better meaning. It may be a name.")));
+      else {
+        const before = entry.tr, saved = before ? (await db.getAll("words")).filter((x) => x.key === entry.key && x.lang === src && x.target === tgt && x.tr === before) : [];
+        entry.tr = r.meaning; entry.uncertain = false;
+        const other = r.base.toLowerCase() !== (entry.lemma || word).toLowerCase().replace(/^(der|die|das|sich) /, "");
+        if (other) { entry.lemma = r.base.toLowerCase() === word.toLowerCase() ? "" : r.base; entry.def = ""; }
+        // Already saved with the wrong meaning: corrected too, unless the student has rewritten it.
+        for (const x of saved) await db.put("words", { ...x, tr: entry.tr, lemma: entry.lemma, def: entry.def, uncertain: false });
+        box.classList.add("answer");
+        box.replaceChildren(h("p", { class: "small-label" }, T("According to the AI")), h("p", { class: "main-tr", lang: tgt }, r.meaning), other && entry.lemma ? h("p", { class: "lemma" }, T("Base form: "), h("b", { lang: src }, r.base)) : "");
+        addNote(engineNote("ai"));
+      }
+      placeSheet(rect);
+    } }, T("Wrong meaning?"));
+    box.append(btn);
+    return box;
+  };
   if (missing) {
     const sure = found && (!found.uncertain || found.kind === "compound"), base = sure ? found.lemma : word;
     let r = null, err = null, info = null;
@@ -1346,7 +1372,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
         guessed = false;
       }
       mainEl.append(h("p", { class: "main-tr", lang: tgt }, info.meaning));
-      addNote(engineNote("ai"));
+      addNote(engineNote("ai")); fromAI = true;
     } else {
       // The small model invents words, so it is only asked when nothing else has an answer.
       if (!defs.length && !info) {
@@ -1364,6 +1390,8 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   } else if (!entry.tr && !defs.length) mainEl.append(h("p", {}, failed ? T("The dictionary couldn't be reached.") : T("Not in the dictionary. It may be a name.")));
 
   entry.uncertain = guessed;
+  // The dictionary can be wrong. The AI is asked only when a student taps this, and its answer is kept for everyone.
+  if (src !== tgt && cloudFits(src, tgt) && settings.cloud && !fromAI && (turkish.length || defs.length) && !inClass) extraEl.append(doubtBox());
   if (found && whyText(found)) extraEl.append(h("p", { class: "fine" }, whyText(found)));
   if (guessed) mainEl.prepend(h("p", { class: "unsure" }, T("Best guess, check it against the sentence")));
   if (found?.others.length) {
@@ -2057,7 +2085,7 @@ async function renderSettings() {
   const online = h("fieldset", { class: "card pad" }, h("legend", {}, T("Online translation")),
     check(T("Better translations by AI"), !!settings.cloud, (v) => { settings.cloud = v; saveSettings(); }),
     h("p", {}, T("Heads up: the AI can mess up, especially with old German books")),
-    h("p", { class: "fine" }, T("Sentences you translate and words the dictionary doesn't know are sent to Leselupe's server at Cloudflare and saved there for everyone, without your name. To count the daily limit, your device sends a random number. Your books are never sent. When this is off or you're offline, the dictionary and the translator on your device are used, which are less exact.")),
+    h("p", { class: "fine" }, T("Sentences you translate and words the dictionary doesn't know (or whose meaning you ask about) are sent to Leselupe's server at Cloudflare and saved there for everyone, without your name. To count the daily limit, your device sends a random number. Your books are never sent. When this is off or you're offline, the dictionary and the translator on your device are used, which are less exact.")),
     check(T("Use MyMemory when on-device translation isn't available"), !!settings.online, (v) => { settings.online = v; saveSettings(); }),
     h("p", { class: "fine" }, T("This sends the word or sentence to MyMemory, a free service with a daily limit. It's off unless you turn it on.")),
     h("p", { class: "kv fine" }, h("span", {}, T("Used today")), h("span", { class: "num" }, T("{0} of about {1} characters", used.toLocaleString(locale()), limit.toLocaleString(locale())))),

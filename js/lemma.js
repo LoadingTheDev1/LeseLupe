@@ -109,10 +109,11 @@ async function separable(word, sentence, at) {
     if (last && PREFIX_SET.has(last)) { const r = await join(w, last); if (r) return r; }
   }
   if (PREFIX_SET.has(w) && !tail.length) {
-    const before = clauseBefore(sentence, start);
-    for (let i = 0; i < before.length; i++) {
-      if (upper(before[i]) && i > 0) continue;
-      const r = await join(before[i].toLowerCase(), w);
+    // "Er steigt aus und ruft sie an": the part after "und" comes first, the rest only if there is no verb in it ("Er stand schnell und leise auf").
+    const before = clauseBefore(sentence, start), cut = before.findLastIndex((x) => /^(und|oder|aber|denn|sondern)$/i.test(x)) + 1;
+    for (const part of cut ? [before.slice(cut), before.slice(0, cut - 1)] : [before]) for (let i = 0; i < part.length; i++) {
+      if (upper(part[i]) && part[i] !== before[0]) continue;
+      const r = await join(part[i].toLowerCase(), w);
       if (r) return r;
     }
   }
@@ -205,7 +206,7 @@ async function turkish(word) {
   return best.filter((x) => !seen.has(x.lemma) && seen.add(x.lemma)).slice(0, 3);
 }
 
-const EN_IRREGULAR = Object.fromEntries("was:be were:be been:be am:be is:be are:be had:have has:have did:do done:do does:do went:go gone:go said:say made:make took:take taken:take came:come saw:see seen:see knew:know known:know got:get gotten:get gave:give given:give found:find thought:think told:tell became:become left:leave felt:feel brought:bring began:begin begun:begin kept:keep held:hold wrote:write written:write stood:stand heard:hear let:let meant:mean met:meet ran:run paid:pay sat:sit spoke:speak spoken:speak lay:lie lain:lie led:lead grew:grow grown:grow lost:lose fell:fall fallen:fall sent:send built:build understood:understand drew:draw drawn:draw broke:break broken:break spent:spend cut:cut rose:rise risen:rise drove:drive driven:drive bought:buy wore:wear worn:wear chose:choose chosen:choose slept:sleep woke:wake woken:wake caught:catch taught:teach fought:fight sought:seek threw:throw thrown:throw flew:fly flown:fly shook:shake shaken:shake hid:hide hidden:hide struck:strike sang:sing sung:sing swam:swim swum:swim ate:eat eaten:eat drank:drink drunk:drink forgot:forget forgotten:forget froze:freeze frozen:freeze stole:steal stolen:steal swore:swear sworn:swear tore:tear torn:tear bit:bite bitten:bite bled:bleed fed:feed fled:flee hung:hang shot:shoot stuck:stick swept:sweep wept:weep crept:creep bent:bend lent:lend dealt:deal dug:dig won:win sold:sell slid:slide spun:spin children:child men:man women:woman feet:foot teeth:tooth mice:mouse geese:goose people:person lives:life wives:wife knives:knife leaves:leaf selves:self thieves:thief wolves:wolf better:good best:good worse:bad worst:bad".split(" ").map((x) => x.split(":")));
+export const EN_IRREGULAR = Object.fromEntries("was:be were:be been:be am:be is:be are:be had:have has:have did:do done:do does:do went:go gone:go said:say made:make took:take taken:take came:come saw:see seen:see knew:know known:know got:get gotten:get gave:give given:give found:find thought:think told:tell became:become left:leave felt:feel brought:bring began:begin begun:begin kept:keep held:hold wrote:write written:write stood:stand heard:hear let:let meant:mean met:meet ran:run paid:pay sat:sit spoke:speak spoken:speak lay:lie lain:lie led:lead grew:grow grown:grow lost:lose fell:fall fallen:fall sent:send built:build understood:understand drew:draw drawn:draw broke:break broken:break spent:spend cut:cut rose:rise risen:rise drove:drive driven:drive bought:buy wore:wear worn:wear chose:choose chosen:choose slept:sleep woke:wake woken:wake caught:catch taught:teach fought:fight sought:seek threw:throw thrown:throw flew:fly flown:fly shook:shake shaken:shake hid:hide hidden:hide struck:strike sang:sing sung:sing swam:swim swum:swim ate:eat eaten:eat drank:drink drunk:drink forgot:forget forgotten:forget froze:freeze frozen:freeze stole:steal stolen:steal swore:swear sworn:swear tore:tear torn:tear bit:bite bitten:bite bled:bleed fed:feed fled:flee hung:hang shot:shoot stuck:stick swept:sweep wept:weep crept:creep bent:bend lent:lend dealt:deal dug:dig won:win sold:sell slid:slide spun:spin children:child men:man women:woman feet:foot teeth:tooth mice:mouse geese:goose people:person lives:life wives:wife knives:knife leaves:leaf selves:self thieves:thief wolves:wolf better:good best:good worse:bad worst:bad".split(" ").map((x) => x.split(":")));
 export function englishStems(word) {
   const w = word.toLowerCase().replace(/['’]s?$/, ""), out = [w];
   if (Object.hasOwn(EN_IRREGULAR, w)) out.unshift(EN_IRREGULAR[w]); // "found" is nearly always "find"
@@ -218,15 +219,29 @@ export function englishStems(word) {
 
 /** Turkish equivalents of a base form, from FreeDict. */
 export async function toTurkish(word, lang) {
-  if (lang === "de") return DE_TR.get(word) || (await raw("de-tr", lower(word, "de"))) || [];
+  if (lang === "de") return DE_TR.get(word) || tidyGerman(word, await raw("de-tr", lower(word, "de")));
   return lang === "en" ? (await englishTurkish(word)).list : [];
 }
+// FreeDict has scraps in the German list ("e deniz", "ve -so weiter vesaire") and keeps "der Regen" and "regen" in one entry.
+const VERBAL = /(?<!^(?:ye|ek|çak|par|basa|ır|da|başpar|kay|il|ya|e|tok|merci|to|ka|ça|bas)|\s(?:ye|ek|par))m[ea]k$/;
+function tidyGerman(word, list) {
+  let out = [...new Set((list || []).map((x) => x.replace(/^(?:[aeis]|de|kd|sp|ma|fz\.?|[rs]:)\s+(?=\p{L}{2})/u, "").replace(/^['}\s]+(?!.*')/, "").trim()))].filter((x) => x && !/[{}£$§�]|zum vorschein/.test(x));
+  const whole = out.filter((x) => x[0] === "-" || !/\S\s-\p{L}/u.test(x));
+  out = whole.length ? whole : out.map((x) => x.replace(/ -(?=\p{L})/gu, " "));
+  if (!/n$/.test(word)) return out;
+  const verbs = out.filter((x) => VERBAL.test(x)), rest = out.filter((x) => !VERBAL.test(x));
+  if (!upper(word)) return verbs.length && /(e|er|el)n$/.test(word) ? out.filter((x) => VERBAL.test(x) || x[0] === "-") : out;
+  return rest.length ? rest : verbs.map((x) => x.replace(/k$/, "")); // "das Lachen" = gülme
+}
 // FreeDict mixes labels such as "(k.dili)" and run-on entries into the meanings.
-const tidy = (list) => [...new Set((list || []).map((x) => x.split(/\.\s+(?=\p{L})/u)[0].replace(/\([^()]*\)/g, " ").replace(/\s+/g, " ").replace(/[\s.;:]+$/, "").trim()).filter((x) => x && !/[()]/.test(x)))];
+const tidy = (list) => [...new Set((list || []).map((x) => x.split(/\.\s+(?=\p{L})/u)[0].replace(/\([^()]*\)/g, " ").replace(/\s+/g, " ").replace(/[\s.;:]+$/, "").trim()).filter((x) => x && !/[()]|-led\b|^(can|ride|will|shall|who|show|grind|his|their|theirs|foreign|forestry|Oregon|staffs)$|\b(the|of|His|Her|United States|World|and)\b/.test(x)))];
 // The base form that is in the dictionary, with its Turkish meanings ("carried" gives "carry").
 export async function englishTurkish(word) {
   const w = word.toLowerCase(), stems = englishStems(word);
-  for (const s of [w, ...stems]) if (EN_TR.has(s)) return { base: s, list: EN_TR.get(s) };
+  if (EN_TR.has(w)) return { base: w, list: EN_TR.get(w) };
+  // "finger" and "family" are words of their own, not forms of "fing" and "fami"; "bigger" has no entry and goes on to "big".
+  if (/(er|est|ly)$/.test(w) && !Object.hasOwn(EN_IRREGULAR, w)) { const own = tidy(await raw("en-tr", w)); if (own.length) return { base: w, list: own }; }
+  for (const s of stems) if (EN_TR.has(s)) return { base: s, list: EN_TR.get(s) };
   for (const s of stems) { const list = tidy(await raw("en-tr", s)); if (list.length) return { base: s, list }; }
   return { base: word, list: [] };
 }
@@ -302,6 +317,16 @@ export async function lookup(word, lang, sentence = "", at = null) {
     // Prefer everyday readings over names; at a sentence start prefer the lower-case word.
     const rank = (f) => (f.entries.every((e) => e.pos === "name") ? 4 : 0) + (first && upper(f.lemma) ? 1 : 0) + (f.own ? 0 : .5);
     found.sort((a, b) => rank(a) - rank(b));
+    const front = (f) => { if (f) found.unshift(...found.splice(found.indexOf(f), 1)); };
+    if (/^Tagen?$/.test(w)) found.unshift({ lemma: "Tag", entries: await entriesOf("Tag", "de") });
+    else if (found[0].own) {
+      const pos = new Set(found[0].entries.map((e) => e.pos)), next = start < 0 ? "" : sentence.slice(start + word.length).match(/^\s+(\p{L}+)/u)?.[1] || "";
+      if (pos.size === 1 && pos.has("interjection") && /^ge/.test(w)) front(found.find((f) => !f.own && f.entries.some((e) => e.pos === "verb"))); // "geschenkt" is "schenken"
+      else if (pos.size === 1 && pos.has("verb") && !upper(w) && upper(next) && !/^(Sie|Ihr|Ihnen|Ihre[nmrs]?)$/.test(next)) front(found.find((f) => !f.own && f.entries.some((e) => e.pos === "adjective"))); // "die grünen Läden"
+    } else if (upper(w) && /[^aeiou]n$|en$/.test(w) && start > 0 && /(^|\P{L})(das|dieses|jedes|ein|kein|mein|dein|sein)\s+$/iu.test(sentence.slice(0, start))) {
+      const verb = (await entriesOf(w.toLowerCase(), "de")).filter((e) => e.pos === "verb"); // "das Lachen" is "lachen", not "die Lache"
+      if (verb.length) found.unshift({ lemma: w.toLowerCase(), entries: verb });
+    } else if (upper(w) && /en$/.test(w)) front(found.find((f) => f.lemma === w.slice(0, -1) && /^[mf]/.test(f.entries[0].gender || "") && found[0].lemma === w.slice(0, -2))); // "Reisen" is "Reise", not "Reis"
     if (first && upper(w) && !upper(found[0].lemma)) {
       const noun = found.find((f) => f.own && f.lemma === w && f.entries.some((e) => e.pos === "noun"));
       if (noun && nounFirst(word, sentence, start, found[0])) found.unshift(...found.splice(found.indexOf(noun), 1));

@@ -22,10 +22,17 @@ const T = [
 ];
 let bad = 0;
 // Only words without a meaning in the chosen language go to the AI, and names never do.
-for (const [w, s, base, tr, name] of [["auseinandergesetzt", "Er hat sich damit auseinandergesetzt.", "auseinandersetzen", false, false], ["Haltestelle", "An der Haltestelle.", "Haltestelle", true, false], ["steigt", "Er steigt an der Haltestelle aus.", "aussteigen", true, false], ["Claudia", "Claudia kommt.", "Claudia", false, true]]) {
+for (const [w, s, base, tr, name] of [["Untätigkeit", "Seine Untätigkeit war schlimm.", "Untätigkeit", false, false], ["auseinandergesetzt", "Er hat sich damit auseinandergesetzt.", "auseinandersetzen", true, false], ["Haltestelle", "An der Haltestelle.", "Haltestelle", true, false], ["steigt", "Er steigt an der Haltestelle aus.", "aussteigen", true, false], ["Claudia", "Claudia kommt.", "Claudia", false, true]]) {
   const r = await lookup(w, "de", s, s.indexOf(w)), t = r?.tr || await toTurkish(r?.lemma || w, "de");
   if (r?.lemma !== base || !!t.length !== tr || isName(r) !== name) { bad++; console.log("FAIL who answers", w, r?.lemma, t, isName(r)); }
 }
+// Mistakes found in December 2026: the first Turkish meaning (and the base form) of words that used to be wrong.
+for (const [w, s, base, tr] of [["Regen", "Sie stand im Regen.", "Regen", "yağmur"], ["Laden", "Der Laden war zu.", "Laden", "dükkân"], ["geschenkt", "Er hat sie mir geschenkt.", "schenken", "hediye etmek"], ["grünen", "Ein Haus mit grünen Türen.", "grün", "yeşil"], ["Reisen", "Seine Reisen waren lang.", "Reise", "yolculuk"], ["Tagen", "In drei Tagen kommt er.", "Tag", "gün"], ["heißen", "Und wie heißen Sie?", "heißen", "adı olmak"],
+  ["heißen", "Er trank heißen Tee.", "heiß", "sıcak"], ["an", "Deniz steigt aus und ruft seine Lehrerin an.", "anrufen", null], ["steigt", "Deniz steigt aus und ruft seine Lehrerin an.", "aussteigen", "inmek"], ["auf", "Er stand schnell und leise auf.", "aufstehen", "kalkmak"], ["und", "Du und ich.", "und", "ve"], ["Lachen", "Das Lachen war laut.", "lachen", "gülmek"], ["Tage", "Drei Tage lang.", "Tag", "gün"], ["Zeugen", "Zwei Zeugen kamen.", "Zeuge", "tanık"], ["müssen", "Wir müssen gehen.", "müssen", null]]) {
+  const r = await lookup(w, "de", s, s.indexOf(w)), t = r?.tr || await toTurkish(r?.lemma || w, "de");
+  if (r?.lemma !== base || (tr && t[0] !== tr)) { bad++; console.log("FAIL fixed word", w, r?.lemma, t); }
+}
+for (const [w, tr] of [["letter", "mektup"], ["or", "ya da"], ["forty", "kırk"], ["building", "bina"], ["could", "-ebilirdi"], ["I", "ben"], ["after", "-den sonra"], ["better", "daha iyi"], ["looked", "bakmak"], ["bigger", "büyük"]]) { const t = await toTurkish(w, "en"); if (t[0] !== tr) { bad++; console.log("FAIL English word", w, t.slice(0, 3)); } }
 for (const [lang, w, s, want] of T) {
   const r = await lookup(w, lang, s);
   const ok = want === undefined ? !r : want === null ? !!r : r?.lemma === want;

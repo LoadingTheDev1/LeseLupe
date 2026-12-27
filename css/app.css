@@ -426,6 +426,9 @@ mark.lu-active { background: var(--mark); color: var(--mark-ink); }
 .sheet.top .sheet-head { padding-top: calc(8px + env(safe-area-inset-top)); }
 @keyframes drop { from { transform: translateY(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.small-label { font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.doubt .linklike { min-height: 40px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 0.9rem; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.doubt.answer { margin-top: 6px; padding: 10px 12px; border-radius: var(--radius); background: var(--accent-soft); }
 .sheet-head { position: sticky; top: 0; display: flex; align-items: center; gap: 2px; padding: 8px 6px 8px 16px; background: var(--head); color: var(--head-ink); z-index: 1; }
 .sheet-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .sheet-title .w { font-family: var(--display); font-size: 1.9rem; line-height: 1.05; font-weight: 700; overflow-wrap: anywhere; }
