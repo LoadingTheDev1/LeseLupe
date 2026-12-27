@@ -366,7 +366,9 @@ mark.lu-active { background: var(--mark); color: var(--mark-ink); }
 .sel-btn:active { transform: translateX(-50%) translateY(1px); }
 @media (max-width: 700px) {
   .rbar { gap: 2px; }
-  .rbar .btn.small { min-width: 0; padding: 6px 9px; }
+  .rbar .btn.small { min-width: 0; padding: 6px 7px; font-size: 0.8rem; }
+  .rbar .icon-btn { width: 38px; min-width: 38px; }
+  .rtitle strong { font-size: 1.12rem; }
   .hero-in { padding: 14px 16px 20px; }
   .hero .emblem { width: 92px; right: 16px; top: 88px; }
   .hero .lede { max-width: 24ch; }
@@ -391,6 +393,8 @@ mark.lu-active { background: var(--mark); color: var(--mark-ink); }
 @media (min-width: 701px) and (max-width: 900px) { .topbar { gap: 6px; } .topbar .tabs { gap: 0; } .topbar .tabs a { padding: 10px; gap: 6px; } }
 @media (max-width: 380px) {
   .secnav .btn { font-size: 0; gap: 0; min-width: 40px; }
+  .secnav .btn.view { font-size: 0.85rem; }
+  .pages-nav { gap: 6px; } .pages-nav .btn { padding: 6px 7px; min-width: 36px; }
 
 }
 

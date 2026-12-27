@@ -24,7 +24,7 @@
    "w": "Kammerherr",
    "pos": "noun, m",
    "en": "chamberlain, court official",
-   "tr": "mabeyinci, saray görevlisi"
+   "tr": "saray görevlisi (mabeyinci)"
   },
   {
    "w": "Läufer",
@@ -120,7 +120,7 @@
    "w": "Schande",
    "pos": "noun, f",
    "en": "disgrace, shame",
-   "tr": "utanç, rezalet"
+   "tr": "utanç, yüz karası"
   },
   {
    "w": "Rache",
@@ -144,13 +144,13 @@
    "w": "Braut",
    "pos": "noun, f",
    "en": "bride",
-   "tr": "gelin"
+   "tr": "gelin; nişanlı kız"
   },
   {
    "w": "Bräutigam",
    "pos": "noun, m",
    "en": "bridegroom",
-   "tr": "damat"
+   "tr": "damat; nişanlı erkek"
   },
   {
    "w": "Gemahlin",
@@ -162,7 +162,7 @@
    "w": "Lustschloß",
    "pos": "noun, n",
    "en": "country palace (today: Lustschloss)",
-   "tr": "yazlık saray"
+   "tr": "yazlık saray, köşk"
   },
   {
    "w": "Messe",
@@ -174,7 +174,7 @@
    "w": "Andacht",
    "pos": "noun, f",
    "en": "devotion, prayer",
-   "tr": "ibadet, huşu"
+   "tr": "dua, ibadet, huşu"
   },
   {
    "w": "Räuber",
@@ -252,7 +252,7 @@
    "w": "Todesurteil",
    "pos": "noun, n",
    "en": "death sentence",
-   "tr": "ölüm fermanı, idam kararı"
+   "tr": "idam kararı, ölüm hükmü"
   },
   {
    "w": "Teufel",

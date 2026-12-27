@@ -172,7 +172,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v38"; // the same as VERSION in sw.js
+const APP = "leselupe-v39"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -540,18 +540,21 @@ async function toPages(book, content, extra) {
   await db.put("books", Object.assign(book, { view: "pages", pages: count, pageTotal: count, blockCount: count, progress: { ...book.progress, block } }));
   return "";
 }
+/** The other way round: from the real pages to the text, at the same place. */
+async function toText(book, content) {
+  const total = content.blocks.reduce((n, b) => n + countWords(b.s), 0);
+  let seen = 0, block = content.blocks.findIndex((b) => (seen += countWords(b.s)) > ((book.progress?.percent || 0) / 100) * total);
+  if (block < 0) block = content.blocks.length - 1;
+  await db.put("books", Object.assign(book, { view: "text", pageTotal: book.pages, pages: 0, blockCount: content.blocks.length, progress: { ...book.progress, block } }));
+}
 async function switchView(book, extra) {
   await flushProgress();
   const content = await db.get("content", book.id);
   if (!book.pages) {
     const problem = await toPages(book, content, extra);
     if (problem) { toast(problem, "error"); return; }
-  } else {
-    const total = content.blocks.reduce((n, b) => n + countWords(b.s), 0);
-    let seen = 0, block = content.blocks.findIndex((b) => (seen += countWords(b.s)) > ((book.progress?.percent || 0) / 100) * total);
-    if (block < 0) block = content.blocks.length - 1;
-    await db.put("books", Object.assign(book, { view: "text", pageTotal: book.pages, pages: 0, blockCount: content.blocks.length, progress: { ...book.progress, block } }));
-  }
+  } else await toText(book, content);
+  await db.put("books", Object.assign(book, { picked: true }));
   if (R) R.dirty = false;
   route();
 }
@@ -581,7 +584,10 @@ async function renderReader(id) {
   }
   // Pages come first, unless the reader chose the text of this book.
   const extra = book.source === "school" && schoolBook(book.catalogId)?.pages, here = location.hash;
-  if (!book.pages && book.view !== "text" && content.blocks.length && (content.pdf || extra)) {
+  // On a phone the pages of a built-in book are too small to read, so its text comes first there.
+  const small = extra && onPhone() && !book.picked && content.blocks.length > 0;
+  if (small && book.pages) { await toText(book, content); if (location.hash !== here) return; }
+  if (!small && !book.pages && book.view !== "text" && content.blocks.length && (content.pdf || extra)) {
     await toPages(book, content, extra);
     if (location.hash !== here) return;
   }
@@ -604,7 +610,7 @@ async function renderReader(id) {
   typeBtn.addEventListener("click", () => { typePanel.hidden = !typePanel.hidden; });
   const wordsLink = schoolBook(book.catalogId)?.words ? h("a", { class: "icon-btn", href: "#/class/" + book.catalogId, "aria-label": T("Class words for this book"), html: I.toc }) : null;
 
-  const pctEl = h("span", { class: "pct" }, "0%");
+  const pctEl = h("span", { class: "pct" }, "0%"), switcher = viewButton(book, content); // on phones it sits at the bottom, so that the title fits
   // One page at a time: `flow` holds the chapter, `article` is the sheet of paper around it.
   const flow = h("div", { class: "flow" }), leafHead = h("div", { class: "leaf-head", "aria-hidden": "true" }, h("span"), h("span")), leafNo = h("div", { class: "leaf-no" }, h("span"), h("span"));
   const article = h("article", { class: "page", lang: book.lang, id: "page" }, leafHead, flow, leafNo), bookEl = h("div", { class: "book" }, article), stage = h("div", { class: "stage" }, bookEl);
@@ -617,10 +623,10 @@ async function renderReader(id) {
     h("header", { class: "rbar" },
       h("a", { class: "icon-btn", href: book.source === "text" ? "#/texts" : "#/library", "aria-label": book.source === "text" ? "Back to texts" : T("Back to library"), html: I.back }),
       h("div", { class: "rtitle" }, h("strong", {}, book.title), tocSel),
-      translate ? tapButtons() : null, viewButton(book, content), wordsLink, typeBtn, pctEl),
+      translate ? tapButtons() : null, onPhone() ? null : switcher, wordsLink, typeBtn, pctEl),
     typePanel,
     stage,
-    h("nav", { class: "secnav", "aria-label": T("Pages") }, prevBtn, h("div", { class: "bar thin" }, barFill), nextBtn),
+    h("nav", { class: "secnav", "aria-label": T("Pages") }, prevBtn, h("div", { class: "bar thin" }, barFill), onPhone() ? switcher : null, nextBtn),
     selBtn));
   R.els = { tocSel, stage, bookEl, article, flow, leafHead, leafNo, pctEl, barFill, prevBtn, nextBtn, selBtn };
   R.pager = makePages(flow);
@@ -709,8 +715,8 @@ async function renderPages(book, pdf, tap = false, switcher = null) {
   const paper = h("div", { class: "pdf-paper" + (tap ? " tap" : ""), lang: book.lang }), bookEl = h("div", { class: "book", hidden: true }, paper), stage = h("div", { class: "stage pdf-stage" }, loading, bookEl);
   const prevBtn = h("button", { class: "btn small", onclick: () => flipTo(-1) }, icon("prev"), T("Previous")), nextBtn = h("button", { class: "btn small", onclick: () => flipTo(1) }, T("Next"), icon("next"));
   view.append(h("div", { class: "reader flip" },
-    h("header", { class: "rbar" }, h("a", { class: "icon-btn", href: "#/library", "aria-label": T("Back to library"), html: I.back }), h("div", { class: "rtitle" }, h("strong", {}, book.title), pageSel), tap ? tapButtons() : null, switcher, tap && schoolBook(book.catalogId)?.words ? h("a", { class: "icon-btn", href: "#/class/" + book.catalogId, "aria-label": T("Class words for this book"), html: I.toc }) : null, pctEl),
-    stage, h("nav", { class: "secnav pages-nav", "aria-label": T("Pages") }, prevBtn, h("div", { class: "bar thin" }, barFill), h("div", { class: "zoom", role: "group", "aria-label": T("Zoom") }, smaller, fitBtn, bigger), nextBtn)));
+    h("header", { class: "rbar" }, h("a", { class: "icon-btn", href: "#/library", "aria-label": T("Back to library"), html: I.back }), h("div", { class: "rtitle" }, h("strong", {}, book.title), pageSel), tap ? tapButtons() : null, onPhone() ? null : switcher, tap && schoolBook(book.catalogId)?.words ? h("a", { class: "icon-btn", href: "#/class/" + book.catalogId, "aria-label": T("Class words for this book"), html: I.toc }) : null, pctEl),
+    stage, h("nav", { class: "secnav pages-nav", "aria-label": T("Pages") }, prevBtn, h("div", { class: "bar thin" }, barFill), h("div", { class: "zoom", role: "group", "aria-label": T("Zoom") }, smaller, fitBtn, bigger), onPhone() ? switcher : null, nextBtn)));
 
   const shown = () => open.filter((i) => i != null);
   /** Lays the pages at `at` open in the right size and has them drawn. */

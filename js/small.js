@@ -55,6 +55,10 @@ meinen|verb|to think, to mean|düşünmek, demek istemek|meine meinen
 geben|verb|to give|vermek|gegeben
 finden|verb|to find|bulmak|gefunden
 bringen|verb|to bring|getirmek|gebracht brachte brachten brachtest
+lassen|verb|to let; to leave|bırakmak, izin vermek|lass laß lasse lasst laßt
+führen|verb|to lead|götürmek, yönetmek|führe führt führst
+scheinen|verb|to seem; to shine|görünmek, parlamak|schienen
+geben|verb|to give|vermek|gäbe gäb
 gut|adjective|better|daha iyi|besser
 lieber|adverb|rather, preferably; dear|tercihen, sevgili|lieber
 beides|pronoun|both|ikisi de|beides

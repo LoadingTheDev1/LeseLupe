@@ -85,6 +85,7 @@ function clauseBefore(sentence, start) {
   return [...head.slice(cut + 1).matchAll(/[\p{L}\p{M}'’]+/gu)].map((m) => m[0]);
 }
 async function verbLemmas(word, lang) {
+  if (/^führ(e|t|en|st)$/i.test(word)) return ["führen"]; // hardly ever a form of "fahren"
   const x = await exact(word, lang);
   if (!x) return [];
   const out = new Set(x.entries.filter((e) => e.pos === "verb" && !upper(e.word)).map((e) => e.word));
@@ -244,6 +245,24 @@ async function person(word) {
   return null;
 }
 
+// At the start of a sentence the capital letter says nothing: "Himmel!" is the noun and no form of "himmeln", but "Macht auf!" is a verb.
+const VERB_FIRST = new Set("rede tritt macht soll tu tue pack fass fasse halt denke stand sage frage bitte danke glaube hoffe liebe suche reise lache wache ruf".split(" "));
+const VERB_NEXT = new Set("ich du er sie es wir ihr man mich dich sich uns euch mir dir ihm ihn ihnen ihrs ihr's er's sie's das den dem die einen ein eine mein meine meinen dein deine deinen sein seine seinen nicht nun nur doch mal jetzt wieder schnell sofort bitte".split(" "));
+const NOUN_NEXT = new Set("und oder ist war sind des der eines einer".split(" "));
+const NOUN_WINS = new Set("frau licht zeit angst schuld feind freund schmuck kraft pest rat ruhe sturm".split(" ")); // the lower-case word is rare
+const NOUN_IF_NEXT = new Set("leben recht weg regen dank not wissen essen vertrauen schweigen".split(" ")); // "Leben ist …", but "Leben Sie wohl"
+/** `low` is the lower-case reading that would win otherwise. */
+function nounFirst(word, sentence, start, low) {
+  if (!sentence) return true; // a saved word: here the capital letter does count
+  const w = word.toLowerCase(), after = start < 0 ? undefined : sentence.slice(start + word.length).match(/^\s+([\p{L}\p{M}'’]+)/u)?.[1];
+  const next = after?.toLowerCase().replace("’", "'");
+  if (NOUN_WINS.has(w)) return true;
+  if (low.own) return NOUN_IF_NEXT.has(w) && NOUN_NEXT.has(next);
+  if (/^(gut|best|lieb|arm)e?[rsn]?$/.test(w)) return false;
+  if (!low.entries.some((e) => e.pos === "verb")) return !after || !upper(after); // "Stille Nacht"
+  return VERB_FIRST.has(w) ? NOUN_NEXT.has(next) : !VERB_NEXT.has(next);
+}
+
 /**
  * Look up a word. Returns null or { lemma, entries, kind, uncertain, others, parts }.
  * German little words also bring `tr`, their Turkish meanings.
@@ -266,7 +285,7 @@ export async function lookup(word, lang, sentence = "", at = null) {
   const sep = sentence ? await separable(word, sentence, at) : null;
   if (sep) return { lemma: sep.lemma, entries: sep.entries, kind: "separable", uncertain: true, others: [], parts: sep.parts };
 
-  const start = at ?? sentence.indexOf(word), first = !sentence || start <= 0 || /[.!?…:„“"»«(–—]\s*$/.test(sentence.slice(0, start));
+  const start = at ?? sentence.indexOf(word), first = !sentence || start <= 0 || /[.!?…:„“"»«()–—]\s*$/.test(sentence.slice(0, start));
   const little = small(word, sentence, start, first || /\n\s*$/.test(sentence.slice(0, start)));
   if (little) return little;
   const direct = async (w) => {
@@ -283,6 +302,10 @@ export async function lookup(word, lang, sentence = "", at = null) {
     // Prefer everyday readings over names; at a sentence start prefer the lower-case word.
     const rank = (f) => (f.entries.every((e) => e.pos === "name") ? 4 : 0) + (first && upper(f.lemma) ? 1 : 0) + (f.own ? 0 : .5);
     found.sort((a, b) => rank(a) - rank(b));
+    if (first && upper(w) && !upper(found[0].lemma)) {
+      const noun = found.find((f) => f.own && f.lemma === w && f.entries.some((e) => e.pos === "noun"));
+      if (noun && nounFirst(word, sentence, start, found[0])) found.unshift(...found.splice(found.indexOf(noun), 1));
+    }
     return found;
   };
   let found = await direct(word), kind = "";
