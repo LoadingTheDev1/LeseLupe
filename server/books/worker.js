@@ -39,7 +39,7 @@ async function word(env, req) {
   if (old) return [200, read(old.tr)];
   if (!(await room(env, b.device, "w", WORDS_DEVICE, WORDS_DAY))) return [429, { error: "limit" }];
   let out;
-  try { out = await askModel(env, WORD_PROMPT(LANG[b.from], LANG[b.to]), marked, 60); } catch { return [503, { error: "limit" }]; }
+  try { out = await askModel(env, WORD_PROMPT(LANG[b.from], LANG[b.to]), marked, 60); } catch (e) { return [503, { error: why(e) }]; }
   const got = read(out.replace(/\[\[|\]\]|\*\*/g, "").replace(/^BASE:\s*/i, "").replace(/\|\s*MEANING:\s*/i, "| "));
   if (!text(got.base, 80) || !text(got.meaning, 90) || !/\p{L}/u.test(got.meaning)) return [502, { error: "server" }];
   await env.DB.prepare("INSERT OR IGNORE INTO translations (id, tr, added) VALUES (?, ?, ?)").bind(key, got.base + " | " + got.meaning, Date.now()).run();
@@ -54,6 +54,8 @@ async function room(env, device, kind, perDevice, perDay) {
   if (mine > perDevice || (kind && await count(kind) > perDay)) return false;
   return await count("") <= PER_DAY;
 }
+/** "limit" when the free allowance is used up (Cloudflare's error 4006), "server" when both models are down. */
+const why = (e) => ([e, ...(e?.errors || [])].some((x) => /4006|daily free allocation/i.test(String(x?.message ?? x))) ? "limit" : "server");
 /** The second model steps in when the first is slow or down. It costs three times as much. */
 async function askModel(env, system, user, max) {
   const run = async (model) => {
@@ -79,7 +81,7 @@ async function translate(env, req) {
   let out = "";
   try {
     out = await askModel(env, PROMPT(LANG[b.from], LANG[to]), sentence, 700);
-  } catch { return [503, { error: "limit" }]; } // the free allowance is used up, or both models are down
+  } catch (e) { return [503, { error: why(e) }]; } // the free allowance is used up, or both models are down
   if (!/\p{L}/u.test(out) || out.length > sentence.length * 3 + 80) return [502, { error: "server" }];
   await env.DB.prepare("INSERT OR IGNORE INTO translations (id, tr, added) VALUES (?, ?, ?)").bind(key, out, Date.now()).run();
   return [200, { text: out }];

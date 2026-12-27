@@ -135,6 +135,11 @@ async function myMemoryTranslate(text, src, tgt, email) {
 /** Thrown when a one-time download would make on-device translation work. */
 export class NeedsDownload extends Error { constructor(mb) { super("Download needed"); this.mb = mb; } }
 
+/** True while the server says that today's AI allowance (everyone's or this device's) is used up. */
+let limited = false;
+export const aiLimited = () => limited;
+const noteLimit = (e) => { limited = e?.code === "limit"; };
+
 export const cloudFits = (src, tgt) => !!BOOKS_URL && ["de-tr", "en-tr", "de-en"].includes(src + "-" + tgt);
 
 const bookFiles = new Map(); // address -> Promise of {sentence: translation}
@@ -167,9 +172,10 @@ export async function wordInContext(word, sentence, at, src, tgt, settings, stil
   if (!still()) return null;
   try {
     const { base, meaning } = await wordOnline(text, word, at - from, src, tgt), v = { base, meaning };
+    limited = false;
     db.put("cache", { k: key, v, t: Date.now() }).catch(() => {});
     return v;
-  } catch (e) { return null; }
+  } catch (e) { noteLimit(e); return null; }
 }
 
 export async function translate(text, src, tgt, settings, { online = settings.online, download = false, file = null, local = false } = {}) {
@@ -180,9 +186,10 @@ export async function translate(text, src, tgt, settings, { online = settings.on
   if (cloudFits(src, tgt) && !local && !download && navigator.onLine && text.length <= 1200) {
     if (settings.cloud) try {
       const v = { text: await translateOnline(text, src, tgt), engine: "ai" };
+      limited = false;
       db.put("cache", { k: `ai1|${src}|${tgt}|${sentenceKey(text)}`, v, t: Date.now() }).catch(() => {});
       return v;
-    } catch (e) { /* no connection or the limit is reached: the translator on the device takes over */ }
+    } catch (e) { noteLimit(e); /* no connection or the limit is reached: the translator on the device takes over */ }
   }
   const key = `t3|${src}|${tgt}|${text}`;
   const hit = await db.get("cache", key).catch(() => null);

@@ -128,6 +128,8 @@ const TR = {
   "Translated on your device": "Cihazında çevrildi",
   "Translated online by MyMemory": "MyMemory ile internetten çevrildi",
   "Translated through English, so details can be wrong": "İngilizce üzerinden çevrildi, ayrıntılar yanlış olabilir",
+  "Today's AI limit is used up, so this is less exact. Try again later.": "Bugünkü yapay zeka sınırı doldu, bu yüzden daha az doğru. Daha sonra tekrar dene.",
+  "Today's AI limit is used up, so this is only the dictionary": "Bugünkü yapay zeka sınırı doldu, bu sadece sözlük",
   "Less exact: the better translator can't be reached right now": "Daha az doğru: iyi çeviriciye şu an ulaşılamıyor",
   "Couldn't translate this right now.": "Şu an çevrilemedi.",
   "Getting the translator ready…": "Çevirici hazırlanıyor…",

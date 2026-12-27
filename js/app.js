@@ -3,7 +3,7 @@ import { importFile, buildSections, finalizeBook } from "./importers.js";
 import { loadPages, openPdf } from "./pages.js";
 import { joinPages } from "./pagetext.js";
 import { WORD_RE, wordAt, sentenceInBlocks, countWords } from "./text.js";
-import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, readyTranslation, cloudFits, wordInContext } from "./translate.js";
+import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, readyTranslation, cloudFits, wordInContext, aiLimited } from "./translate.js";
 import * as engine from "./engine.js";
 import { lookup, toTurkish, englishStems, isPlain } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
@@ -174,7 +174,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v45"; // the same as VERSION in sw.js
+const APP = "leselupe-v46"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1294,16 +1294,18 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     placeSheet(rect);
   };
   // Words with one clear meaning don't need the AI, which has a daily limit. That is known once the dictionary has answered.
-  let decide;
+  let decide, wanted = false;
+  const usesAI = () => wanted && settings.cloud && navigator.onLine;
   const asking = new Promise((ok) => { decide = ok; }).then((plain) => {
     if (plain || token !== lookupToken || src === tgt || !cloudFits(src, tgt)) return null;
+    wanted = true;
     if (settings.cloud && navigator.onLine) { inEl.hidden = false; inEl.replaceChildren(h("p", { class: "loading" }, T("Reading the sentence…"))); }
     return wordInContext(word, full, at ?? full.indexOf(word), src, tgt, settings, () => token === lookupToken);
   });
   asking.then((r) => {
     if (token !== lookupToken) return;
     inEl.hidden = !r; inEl.textContent = "";
-    if (!r) return placeSheet(rect);
+    if (!r) { if (usesAI() && aiLimited()) addNote(T("Today's AI limit is used up, so this is only the dictionary")); return placeSheet(rect); }
     ai = r;
     inEl.append(h("p", { class: "small-label" }, T("In this sentence")), h("p", { class: "main-tr", lang: tgt }, r.meaning), bare(r.base) === word.toLowerCase() && r.base.toLowerCase() === word.toLowerCase() ? "" : h("p", { class: "lemma" }, T("Base form: "), h("b", { lang: src }, r.base)));
     addNote(engineNote("ai"));
@@ -1418,7 +1420,7 @@ async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts 
     if (old()) return;
     box.replaceChildren(h("p", { lang: tgt }, r.text));
     const backup = cloudFits(src, tgt) && settings.cloud && (r.engine === "device" || r.engine === "online");
-    if (r.uncertain || backup) box.append(h("p", { class: "unsure" }, backup ? T("Less exact: the better translator can't be reached right now") : T("Translated through English, so details can be wrong")));
+    if (r.uncertain || backup) box.append(h("p", { class: "unsure" }, backup ? aiLimited() ? T("Today's AI limit is used up, so this is less exact. Try again later.") : T("Less exact: the better translator can't be reached right now") : T("Translated through English, so details can be wrong")));
     onDone(r);
   } catch (e) {
     if (old()) return;
