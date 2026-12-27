@@ -163,7 +163,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v31"; // the same as VERSION in sw.js
+const APP = "leselupe-v32"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -571,7 +571,7 @@ async function renderReader(id) {
   const before = new Array(blocks.length + 1);
   before[0] = 0;
   for (let i = 0; i < blocks.length; i++) before[i + 1] = before[i] + countWords(blocks[i].s);
-  const sections = book.sections && book.sections.length ? book.sections : buildSections(blocks);
+  const sections = book.source === "school" && book.sections?.length ? book.sections : buildSections(blocks);
 
   R = { book, blocks, before, sections, sec: 0, pendingSecs: 0, lastActivity: Date.now() };
 
@@ -813,7 +813,7 @@ function showSection(i, where = null) {
   flow.classList.toggle("verse", R.blocks.slice(s.start, s.end).some((b) => b.s.includes("\n")));
   for (let k = s.start; k < s.end; k++) {
     const b = R.blocks[k];
-    flow.append(h(b.h ? "h2" : "p", { dataset: { i: String(k) } }, b.s));
+    flow.append(h(b.h ? "h2" : "p", { class: b.h ? null : /^[*·•⁂~#\s–—-]{1,12}$/.test(b.s) ? "sep" : b.g ? "gap" : null, dataset: { i: String(k) } }, b.s));
   }
   if (i === R.sections.length - 1) flow.append(h("div", { class: "endnav" }, T("End of the book.")));
   tocSel.value = String(i);

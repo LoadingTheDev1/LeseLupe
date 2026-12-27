@@ -135,6 +135,7 @@ export async function parseEpub(buf, onProgress = () => {}) {
     .filter((r) => r.getAttribute("linear") !== "no")
     .map((r) => manifest[r.getAttribute("idref")])
     .filter((m) => m && (/html|xml/.test(m.type) || (!m.type && /\.x?html?$/i.test(m.href))));
+  const { toc, styles } = await epubExtras(zip, opf, base);
   const blocks = [];
   for (let i = 0; i < spine.length; i++) {
     onProgress(T("Reading chapter {0} of {1}", i + 1, spine.length));
@@ -144,9 +145,102 @@ export async function parseEpub(buf, onProgress = () => {}) {
     let doc = new DOMParser().parseFromString(html, "application/xhtml+xml");
     if (doc.querySelector("parsererror")) doc = new DOMParser().parseFromString(html, "text/html");
     const body = doc.body || doc.getElementsByTagName("body")[0];
-    if (body) collectBlocks(body, blocks);
+    if (!body) continue;
+    const got = [];
+    collectBlocks(body, got);
+    if (isContents(got)) continue;
+    markFromToc(got, toc.get(unescaped(path)) || [], doc);
+    got.forEach((b, n) => { b.at = n; });
+    blocks.push(...got);
   }
-  return { title, author, lang, blocks };
+  markFromLook(blocks, styles);
+  if (blocks.filter((b) => b.g).length > blocks.length * 0.12) for (const b of blocks) b.g = 0; // empty lines everywhere are only spacing
+  return { title, author, lang, blocks: blocks.map((b, i) => ({ h: b.h, s: b.s, ...(b.g && !b.h && i && !blocks[i - 1].h ? { g: 1 } : {}) })) };
+}
+
+const unescaped = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+/** The table of contents (file -> its titles) and the few styles that show what a title is. */
+async function epubExtras(zip, opf, base) {
+  const toc = new Map(), styles = new Map();
+  const add = (from, href, label) => {
+    const s = normalizeSpace(label || "");
+    if (!href || !s || s.length > 120) return;
+    const file = unescaped(resolvePath(from, href)); // "!" in one place can be "%21" in the other
+    if (!toc.has(file)) toc.set(file, []);
+    toc.get(file).push({ id: unescaped(href.split("#")[1] || ""), s });
+  };
+  for (const item of opf.getElementsByTagNameNS("*", "item")) {
+    const type = item.getAttribute("media-type") || "", nav = /\bnav\b/.test(item.getAttribute("properties") || "");
+    if (!nav && !/dtbncx|text\/css/.test(type)) continue;
+    const path = resolvePath(base, item.getAttribute("href")), text = await readZipText(zip, path), from = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
+    if (!text) continue;
+    if (type === "text/css") readStyles(text, styles);
+    else if (toc.size) continue; // a book can carry its contents twice, old style and new
+    else if (nav) {
+      const doc = parseXml(text), navs = [...doc.getElementsByTagNameNS("*", "nav")];
+      const main = navs.find((n) => /\btoc\b/.test(n.getAttribute("epub:type") || n.getAttributeNS("http://www.idpf.org/2007/ops", "type") || "")) || navs[0];
+      for (const a of main?.getElementsByTagNameNS("*", "a") || []) add(from, a.getAttribute("href"), a.textContent);
+    } else for (const p of parseXml(text).getElementsByTagNameNS("*", "navPoint")) add(from, p.getElementsByTagNameNS("*", "content")[0]?.getAttribute("src"), p.getElementsByTagNameNS("*", "text")[0]?.textContent);
+  }
+  return { toc, styles };
+}
+function readStyles(css, styles) {
+  for (const [, names, body] of css.replace(/\/\*[^]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const got = styleOf(body);
+    for (const m of names.matchAll(/(?:^|,)\s*[a-z0-9]*\.([\w-]+)\s*(?=,|$)/gi)) styles.set(m[1], { ...styles.get(m[1]), ...got });
+  }
+}
+function styleOf(css) {
+  const out = {}, size = css.match(/font-size:\s*([\d.]+)(em|rem|%|px|pt)/i);
+  if (size) out.size = size[1] / { em: 1, rem: 1, "%": 100, px: 16, pt: 12 }[size[2].toLowerCase()];
+  if (/font-weight:\s*(bold|[6-9]00)/i.test(css)) out.bold = true;
+  if (/text-align:\s*center/i.test(css)) out.center = true;
+  return out;
+}
+const plainKey = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** The printed list of chapters: nearly every line is a link into the book. The app has its own list. */
+function isContents(got) {
+  const links = got.filter((b) => b.el && [...b.el.querySelectorAll("a[href]")].filter((a) => !/^\w+:/.test(a.getAttribute("href"))).reduce((n, a) => n + a.textContent.trim().length, 0) >= b.s.length * 0.8);
+  return links.length >= 5 && links.length >= got.length * 0.7;
+}
+// Names that e-book programs give to pages without a title of their own.
+const NO_TITLE = /^(start|cover|kapak|iç kapak|başla|titel(ei|seite)?|haupttitel|umschlag|title ?page|copyright.*|impressum.*|künye|context|contents|inhalt.*|içindekiler|\[.*\])$/i;
+/** Many e-books store a title like any other line; the table of contents says which lines are titles. */
+function markFromToc(got, entries, doc) {
+  for (const { id, s } of entries) {
+    const key = plainKey(s), spot = id && (doc.getElementById(id) || doc.querySelector(`[name="${CSS.escape(id)}"]`));
+    let at = spot ? got.findIndex((b) => b.el && (b.el === spot || b.el.contains(spot) || spot.compareDocumentPosition(b.el) & 4)) : 0;
+    if (at < 0 || !key) continue;
+    // The title itself, maybe spread over two or three lines ("1" and "Mango").
+    let hit = null;
+    for (let a = at; a < Math.min(got.length, at + 4) && !hit; a++) for (let n = 1, k = ""; n <= 3 && a + n <= got.length; n++) { k += plainKey(got[a + n - 1].s); if (k === key) { hit = [a, n]; break; } }
+    if (hit) for (let i = hit[0]; i < hit[0] + hit[1]; i++) got[i].h = 1;
+    else if (got.length && !got.slice(at, at + 2).some((b) => b.h) && !NO_TITLE.test(s)) got.splice(at, 0, { h: 1, s });
+  }
+}
+/** Titles that only look like titles: at the top of a file, or bigger or bolder than the text around them. */
+function markFromLook(blocks, styles) {
+  for (const b of blocks) {
+    let el = b.el, size = 1, bold = false, center = false;
+    while (el) {
+      const own = Object.assign({}, ...[...el.classList].map((c) => styles.get(c)), styleOf(el.getAttribute("style") || ""));
+      size *= own.size || 1; bold ||= !!own.bold || /^(b|strong)$/.test(el.localName); center ||= !!own.center;
+      const kids = [...el.children].filter((c) => c.textContent.trim());
+      el = kids.length === 1 && kids[0].textContent.trim() === el.textContent.trim() ? kids[0] : null;
+    }
+    Object.assign(b, { size, bold, center });
+  }
+  const count = new Map();
+  for (const b of blocks) count.set(b.size, (count.get(b.size) || 0) + b.s.length);
+  const body = [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || 1, rare = (test) => blocks.filter(test).length < blocks.length * 0.1;
+  const some = { bold: rare((b) => b.bold), center: rare((b) => b.center) };
+  for (const b of blocks) {
+    if (b.h || !b.el || b.s.length > 80 || !/[\p{L}\p{N}]/u.test(b.s) || /[,;:!?…»«"”“]$/.test(b.s) || (/\.$/.test(b.s) && !isHeading(b.s, 1))) continue;
+    if (/^\d{3,}$/.test(b.s)) continue; // a page number
+    if (b.at < 2 && isHeading(b.s, 1)) b.h = 1;
+    else if (b.size >= body * 1.15 && ((b.bold && some.bold) || (b.center && some.center) || b.at < 2)) b.h = 1;
+    else if (b.bold && some.bold && b.center && some.center) b.h = 1;
+  }
 }
 
 async function readZipText(zip, path) {
@@ -173,17 +267,20 @@ const BLOCKY = new Set(["div", "section", "article", "blockquote", "main", "asid
 
 function collectBlocks(el, out) {
   let loose = ""; // text and inline elements that sit directly between blocks
-  const flush = () => { const s = normalizeSpace(loose); if (s.length > 1) out.push({ h: 0, s }); loose = ""; };
+  const flush = () => { const s = normalizeSpace(loose); if (s.length > 1) push({ h: 0, s, el }); loose = ""; };
+  const push = (b) => { if (out.gap) b.g = 1; out.gap = false; out.push(b); };
   for (const child of el.childNodes) {
     if (child.nodeType === 3 || child.nodeType === 4) { loose += child.data; continue; }
     if (child.nodeType !== 1) continue;
     const tag = child.localName.toLowerCase();
+    if (tag === "hr") { flush(); out.gap = true; }
     if (SKIP.has(tag)) continue;
     if (/pagenum|page-?number/i.test(child.getAttribute("class") || "")) continue;
     if (LEAF.has(tag)) {
       flush();
       const s = normalizeSpace(textOf(child));
-      if (s) out.push({ h: /^h[1-4]$/.test(tag) ? 1 : 0, s });
+      if (s) push({ h: /^h[1-4]$/.test(tag) ? 1 : 0, s, el: child });
+      else out.gap = true; // an empty line, for example between two scenes
     } else if (BLOCKY.has(tag) || child.querySelector("p, div, h1, h2, h3, li")) {
       flush();
       collectBlocks(child, out);
@@ -262,6 +359,19 @@ export async function parsePdf(buf, onProgress = () => {}, scanOk = false) {
     title = meta?.info?.Title || "";
     author = meta?.info?.Author || "";
   } catch (e) { /* metadata is optional */ }
+
+  // The bookmarks of a PDF name its chapters.
+  const marks = new Set();
+  try {
+    const walk = async (items) => {
+      for (const o of items || []) {
+        const dest = typeof o.dest === "string" ? await doc.getDestination(o.dest) : o.dest, key = plainKey(o.title || "");
+        if (key && dest?.[0] != null) marks.add((typeof dest[0] === "number" ? dest[0] : await doc.getPageIndex(dest[0])) + 1 + "|" + key);
+        await walk(o.items);
+      }
+    };
+    await walk(await doc.getOutline());
+  } catch (e) { /* bookmarks are optional */ }
 
   let lines = []; // {s, y, h, page, x, r}: r is where the line ends
   let totalChars = 0;
@@ -361,6 +471,7 @@ export async function parsePdf(buf, onProgress = () => {}, scanOk = false) {
   }
   const isHead = (l) => {
     const s = l.s.trim();
+    if (marks.has(l.page + "|" + plainKey(s))) return true;
     if (s.length > 90 || /[,;]$/.test(s) || longBig.has(l) || BULLET.test(s)) return false;
     if (l.h >= bodySize * 1.12 && /\p{L}/u.test(s) && !/[.:]$/.test(s.replace(/\b[\dIVXLC]+\.$/, ""))) return true;
     return looksLikeHeading(s) && s.length < typicalLen * 0.8;
@@ -412,32 +523,32 @@ export async function parsePdf(buf, onProgress = () => {}, scanOk = false) {
 }
 
 // ---------- book structure ----------
-// Split blocks into readable sections (chapters, or chunks of at most MAX blocks).
+/** The chapters of a book. A chapter starts at a title; a very long one is cut into parts of about the same length. */
 export function buildSections(blocks) {
-  const MAX = 140;
+  const LONG = 45000, MANY = 600;
   const secs = [];
-  let cur = null;
-  blocks.forEach((b, i) => {
-    const tooLong = cur && i - cur.start >= MAX && !b.h;
-    if (b.h || !cur || tooLong) {
-      if (cur) { cur.end = i; secs.push(cur); }
-      const base = b.h ? b.s : cur ? cur.baseTitle : T("Beginning");
-      const n = tooLong ? (cur.part || 1) + 1 : 1;
-      cur = { start: i, baseTitle: base, part: n, title: n > 1 ? `${base} (${n})` : base };
-    }
-  });
-  if (cur) { cur.end = blocks.length; secs.push(cur); }
-  // merge tiny sections (title pages, stacked headings) into the next one
+  blocks.forEach((b, i) => { if (b.h || !i) secs.push({ title: b.h ? b.s : T("Beginning"), start: i, end: blocks.length, h: !!b.h }); if (secs.length > 1 && secs.at(-1).start === i) secs.at(-2).end = i; });
+  const size = (from, to) => { let n = 0; for (let i = from; i < to; i++) n += blocks[i].s.length; return n; };
+  // Title pages and titles right above another title go with the chapter that follows; a short chapter stays on its own.
   const merged = [];
   for (let i = 0; i < secs.length; i++) {
-    const s = secs[i];
-    if (s.end - s.start < 3 && i < secs.length - 1) {
-      secs[i + 1].start = s.start;
-      continue;
-    }
-    merged.push(s);
+    const s = secs[i], next = secs[i + 1];
+    if (next && s.end - s.start < 3 && size(s.start + (s.h ? 1 : 0), s.end) < 200) {
+      if (s.h && s.end - s.start === 1 && s.title.length + next.title.length < 70) next.title = `${s.title} – ${next.title}`;
+      next.start = s.start;
+    } else merged.push(s);
   }
-  return merged.map((s) => ({ title: shorten(s.title, 80), start: s.start, end: s.end }));
+  return merged.flatMap(({ title, start, end }) => {
+    const all = size(start, end), parts = Math.min(end - start, Math.max(Math.ceil(all / LONG), Math.ceil((end - start) / MANY))) || 1, out = [];
+    let from = start;
+    for (let n = 1; n <= parts; n++) {
+      let to = end;
+      if (n < parts) { to = from + 1; let sum = blocks[from].s.length; while (to < end - (parts - n) && sum < all / parts) sum += blocks[to++].s.length; }
+      out.push({ title: shorten(n > 1 ? `${title} (${n})` : title, 80), start: from, end: to });
+      from = to;
+    }
+    return out;
+  });
 }
 function shorten(s, n) {
   return s.length > n ? s.slice(0, n - 1) + "…" : s;

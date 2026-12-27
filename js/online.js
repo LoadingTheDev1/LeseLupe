@@ -31,7 +31,7 @@ export async function pack(content) {
 export async function unpack(data, mayBeEmpty = false) {
   if (typeof DecompressionStream === "undefined") throw new Error(T("Update your browser to open this book."));
   const c = JSON.parse(new TextDecoder().decode(await through(Uint8Array.from(atob(data), (x) => x.charCodeAt(0)), new DecompressionStream("gzip"))));
-  const blocks = c.blocks.filter((b) => typeof b?.s === "string").map((b) => ({ h: b.h ? 1 : 0, s: b.s }));
+  const blocks = c.blocks.filter((b) => typeof b?.s === "string").map((b) => ({ h: b.h ? 1 : 0, s: b.s, ...(b.g ? { g: 1 } : {}) }));
   if (!blocks.length && !mayBeEmpty) throw new Error(T("This book is empty."));
   return blocks;
 }
