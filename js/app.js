@@ -19,6 +19,7 @@ import { recognize } from "./recognize.js";
 import { isDue, schedule, queue, daysUntil } from "./srs.js";
 import { searchGutenberg, fetchGutenbergBook } from "./gutenberg.js";
 import { SAMPLE_BOOK } from "./sample.js";
+import { repair } from "./repair.js";
 import { T, setUi, locale, listLabel, posLabel } from "./i18n.js";
 
 // ---------------------------------------------------------------- helpers
@@ -163,7 +164,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v32"; // the same as VERSION in sw.js
+const APP = "leselupe-v33"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -555,6 +556,15 @@ async function renderReader(id) {
     if (o) { await openOnline(o); if (await db.get("content", id)) return route(); location.hash = "#/library"; return; }
   }
   if (!book || !content) { toast(T("That book isn't in your library anymore.")); location.hash = "#/library"; return; }
+  if (!content.pdf && ["online", "file"].includes(book.source)) { // books from before version 32 get their missing titles
+    const at = location.hash, fixed = await repair(content.blocks).catch(() => null);
+    if (location.hash !== at) return;
+    if (fixed) {
+      content.blocks = fixed.blocks;
+      Object.assign(book, { sections: buildSections(fixed.blocks), blockCount: fixed.blocks.length, progress: { ...book.progress, block: fixed.place(book.progress?.block || 0) } });
+      await db.put("content", content);
+    }
+  }
   book.lastOpenedAt = Date.now();
   db.put("books", book);
   if (book.pages && !content.pdf && content.blocks.length) { // the pages are gone, the text is still here

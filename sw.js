@@ -1,7 +1,7 @@
 // Offline support: keeps the app itself on the device.
 // Change VERSION with every release so installed copies refresh.
 // The dictionary and translation models have their own caches (see js/dictionary.js and js/engine.js).
-const VERSION = "leselupe-v32";
+const VERSION = "leselupe-v33";
 const ENGINE = "leselupe-engine-2";
 const KEEP = [VERSION, ENGINE, "leselupe-dict-1", "leselupe-models-v1"];
 const SHELL = [
@@ -14,6 +14,7 @@ const SHELL = [
   "./books/zerbrochne-krug.en.json",
   "./css/app.css",
   "./data/catalog.json",
+  "./data/titles.json",
   "./data/wordlists/emilia-galotti.json",
   "./data/wordlists/kindred.json",
   "./data/wordlists/richter-und-sein-henker.json",
@@ -49,6 +50,7 @@ const SHELL = [
   "./js/pagetext.js",
   "./js/lemma.js",
   "./js/recognize.js",
+  "./js/repair.js",
   "./js/sample.js",
   "./js/everyday.js",
   "./js/fix.js",

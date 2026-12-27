@@ -14,4 +14,11 @@ const long = [T("Lang"), ...many(310), T("Ende"), ...many(4)], parts = buildSect
 assert.deepEqual(parts.map((s) => s.title), ["Lang", "Lang (2)", "Lang (3)"]); assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 3, sizes.join());
 for (const b of [long, [P()], [T("x")], [P(5), T("A"), P(5)], many(700, 3)]) whole(b);
 assert.deepEqual(buildSections([]), []);
+// Repairing older copies (js/repair.js, data/titles.json)
+const { applyTitles, fingerprint } = await import("../js/repair.js"), { readFile } = await import("node:fs/promises");
+const old = ["Inhalt", "Eins", "Text a", "Text b", "Text c"].map((s) => ({ h: 0, s })), fix = { h: [1], g: [3], x: [[0, 1]], t: [[4, "Zwei"]] }, r = applyTitles(old, fix);
+assert.deepEqual(r.blocks, [{ h: 1, s: "Eins" }, { h: 0, s: "Text a" }, { h: 0, s: "Text b", g: 1 }, { h: 1, s: "Zwei" }, { h: 0, s: "Text c" }]);
+assert.equal(r.blocks[r.place(4)].s, "Text c"); assert.equal(r.blocks[r.place(2)].s, "Text a");
+assert.equal(applyTitles([{ h: 1, s: "A" }, { h: 0, s: "b" }], { h: [0] }), null); assert.notEqual(fingerprint(old), fingerprint(old.slice(1)));
+for (const [k, f] of Object.entries(JSON.parse(await readFile(new URL("../data/titles.json", import.meta.url))))) { const n = parseInt(k, 10); assert.ok(f.h.every((i) => i < n) && (f.x || []).every(([a, b]) => a < b && b <= n), k); }
 console.log("chapters: all passed");
