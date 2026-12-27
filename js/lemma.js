@@ -331,3 +331,14 @@ export async function lookup(word, lang, sentence = "", at = null) {
   if (c) return { lemma: c.whole, entries: c.head.entries, kind: "compound", uncertain: true, others: [], parts: c.parts };
   return null;
 }
+
+/** True for a word with one clear meaning ("Fenster" = pencere), so the AI needn't be asked. Only German nouns and adjectives count: verbs, small words and anything with a second reading depend on the sentence. */
+export async function isPlain(word, found, turkish, target) {
+  const e = found?.entries[0];
+  if (e && found.entries.every((x) => x.pos === "article" || x.pos === "name")) return true; // der, die, das and names
+  if (!e || found.entries.length !== 1 || !["exact", "form"].includes(found.kind) || found.uncertain || found.others.length || !["noun", "adjective"].includes(e.pos) || found.lemma.length < 4) return false;
+  if (target === "tr" ? turkish.length !== 1 || e.defs.length > 2 : e.defs.length !== 1) return false;
+  if (e.pos === "adjective") return word[0] === word[0].toLowerCase();
+  const small = await lookup(word.toLowerCase(), "de").catch(() => null); // "Aber" at the start of a sentence isn't the noun
+  return !small || small.lemma === found.lemma;
+}

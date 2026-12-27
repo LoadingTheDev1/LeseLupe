@@ -151,7 +151,7 @@ export async function readyTranslation(text, src, tgt, file) {
 }
 
 /** What a word means in its sentence, from the AI: {base, meaning}. Null when it isn't available, so the dictionary has to do. `at` is the word's place in the sentence. */
-export async function wordInContext(word, sentence, at, src, tgt, settings) {
+export async function wordInContext(word, sentence, at, src, tgt, settings, still = () => true) {
   if (!cloudFits(src, tgt) || !(at >= 0) || sentence.slice(at, at + word.length) !== word) return null;
   let from = 0, to = sentence.length; // very long sentences are cut around the word
   if (to > 400) {
@@ -163,6 +163,8 @@ export async function wordInContext(word, sentence, at, src, tgt, settings) {
   const hit = await db.get("cache", key).catch(() => null);
   if (hit) return hit.v;
   if (!settings.cloud || !navigator.onLine) return null;
+  await new Promise((ok) => setTimeout(ok, 250)); // a window closed again at once was a slip of the finger
+  if (!still()) return null;
   try {
     const { base, meaning } = await wordOnline(text, word, at - from, src, tgt), v = { base, meaning };
     db.put("cache", { k: key, v, t: Date.now() }).catch(() => {});

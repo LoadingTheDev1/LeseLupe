@@ -1,6 +1,6 @@
 // node tools/test-lemma.mjs
 import { readFile } from "node:fs/promises";
-import { setLoader, lookup, toTurkish } from "../js/lemma.js";
+import { setLoader, lookup, toTurkish, isPlain } from "../js/lemma.js";
 setLoader(async (d, i) => JSON.parse(await readFile(new URL(`../data/dict/${d}/${i}.json`, import.meta.url))));
 const T = [
   // [lang, word, sentence, wanted base form]
@@ -21,6 +21,11 @@ const T = [
   ["tr", "kitaplarımızdan", "", "kitap"], ["tr", "evlerinde", "", "ev"], ["tr", "gidiyorum", "", "gitmek"], ["tr", "okuduğumuz", "", "okumak"], ["tr", "gözlerini", "", "göz"], ["tr", "çocuğun", "", "çocuk"], ["tr", "bakacaklardı", "", "bakmak"], ["tr", "Ankara'da", "", "Ankara"], ["tr", "istemiyordu", "", "istemek"], ["tr", "yüzünü", "", "yüz"], ["tr", "kapattı", "", "kapatmak"], ["tr", "pencereden", "", "pencere"], ["tr", "baktı", "", "bakmak"], ["tr", "söylemişti", "", "söylemek"], ["tr", "güzeldi", "", "güzel"], ["tr", "İstanbul'un", "", "İstanbul"],
 ];
 let bad = 0;
+// Easy words skip the AI; words with several meanings, verbs and sentence starts that only look like a noun don't.
+for (const [w, s, tgt, want] of [["Fenster", "Das Fenster ist offen.", "tr", true], ["Küche", "Elif rannte in die Küche.", "tr", true], ["die", "Das ist die Frau.", "tr", true], ["Angelo", "Marinelli kommt mit Angelo.", "tr", true], ["Bibliothek", "Vor der Bibliothek.", "en", true], ["Bank", "Er saß auf einer Bank.", "tr", false], ["Schloss", "Das Schloss ist alt.", "en", false], ["Gericht", "Das Gericht sprach ihn frei.", "tr", false], ["Decke", "Die Decke ist hoch.", "tr", false], ["ging", "Er ging nach Hause.", "tr", false], ["Aber", "Aber er kam nicht.", "en", false], ["Als", "Als er kam, regnete es.", "en", false]]) {
+  const r = await lookup(w, "de", s, s.indexOf(w));
+  if (await isPlain(w, r, r?.tr || await toTurkish(r?.lemma || w, "de"), tgt) !== want) { bad++; console.log("FAIL easy word", w, tgt); }
+}
 for (const [lang, w, s, want] of T) {
   const r = await lookup(w, lang, s);
   const ok = want === undefined ? !r : want === null ? !!r : r?.lemma === want;

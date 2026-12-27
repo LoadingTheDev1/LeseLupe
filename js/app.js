@@ -5,7 +5,7 @@ import { joinPages } from "./pagetext.js";
 import { WORD_RE, wordAt, sentenceInBlocks, countWords } from "./text.js";
 import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, readyTranslation, cloudFits, wordInContext } from "./translate.js";
 import * as engine from "./engine.js";
-import { lookup, toTurkish, englishStems } from "./lemma.js";
+import { lookup, toTurkish, englishStems, isPlain } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
 import { textWords } from "./textwords.js";
 import { bookSize, endTurn, makePages, offsetIn, openAt, pageControls, pdfSize, rangeIn, splitsWords, turnPage } from "./flip.js";
@@ -174,7 +174,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v44"; // the same as VERSION in sw.js
+const APP = "leselupe-v45"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1277,7 +1277,8 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   const bare = (s) => plainKey(s).replace(/^(der|die|das|to) /, "");
   const settle = () => {
     if (!ai || !dict || token !== lookupToken) return;
-    const same = !dict.lemma || (" " + bare(ai.base) + " ").includes(" " + bare(dict.lemma) + " ");
+    const split = dict.kind === "separable" && bare(dict.lemma).endsWith(bare(ai.base)); // "steigt … aus": the dictionary is better at putting these together
+    const same = split || !dict.lemma || (" " + bare(ai.base) + " ").includes(" " + bare(dict.lemma) + " ");
     entry.tr = ai.meaning; entry.uncertain = false;
     entry.lemma = ai.base.toLowerCase() === word.toLowerCase() ? "" : ai.base;
     if (!same) { entry.def = ""; entry.pos = ""; posEl.textContent = ""; }
@@ -1285,15 +1286,20 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     mainEl.querySelector(".unsure")?.remove();
     const base = mainEl.querySelector(".lemma");
     if (same && base) { // the dictionary knows the article
-      if (bare(ai.base) === bare(dict.lemma) && !/^sich /.test(ai.base)) { inEl.querySelector(".lemma")?.remove(); inEl.append(base); entry.lemma = dict.shown === word ? "" : dict.shown; } else base.remove();
+      if ((split || bare(ai.base) === bare(dict.lemma)) && !/^sich /.test(ai.base)) { inEl.querySelector(".lemma")?.remove(); inEl.append(base); entry.lemma = dict.shown === word ? "" : dict.shown; } else base.remove();
     }
     mainEl.hidden = extraEl.hidden = !same;
     if (!mainEl.childNodes.length) mainEl.hidden = true;
     else mainEl.prepend(h("p", { class: "small-label" }, T("In the dictionary")));
     placeSheet(rect);
   };
-  const asking = src !== tgt && cloudFits(src, tgt) && !(student && fix?.kind === "slang") ? wordInContext(word, full, at ?? full.indexOf(word), src, tgt, settings) : Promise.resolve(null);
-  if (settings.cloud && navigator.onLine && src !== tgt && cloudFits(src, tgt)) { inEl.hidden = false; inEl.append(h("p", { class: "loading" }, T("Reading the sentence…"))); }
+  // Words with one clear meaning don't need the AI, which has a daily limit. That is known once the dictionary has answered.
+  let decide;
+  const asking = new Promise((ok) => { decide = ok; }).then((plain) => {
+    if (plain || token !== lookupToken || src === tgt || !cloudFits(src, tgt)) return null;
+    if (settings.cloud && navigator.onLine) { inEl.hidden = false; inEl.replaceChildren(h("p", { class: "loading" }, T("Reading the sentence…"))); }
+    return wordInContext(word, full, at ?? full.indexOf(word), src, tgt, settings, () => token === lookupToken);
+  });
   asking.then((r) => {
     if (token !== lookupToken) return;
     inEl.hidden = !r; inEl.textContent = "";
@@ -1325,7 +1331,9 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   }
   if (token !== lookupToken) return;
   const inClass = await classHit(word, found?.lemma, ...(src === "en" ? englishStems(word) : []));
+  const plain = /^(noun|adj)/.test(inClass?.pos || "") || (src === "de" && await isPlain(word, found, turkish, tgt).catch(() => false));
   if (token !== lookupToken) return;
+  decide(plain);
 
   // In a book a suggestion appears only when the word is unknown.
   if (!student && !found && !turkish.length && offline) { const f = await fixWord(word, src).catch(() => null); if (token !== lookupToken) return; if (f?.kind === "typo") drawHint({ ...f, sure: false }); }
@@ -1379,7 +1387,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   if (found) addNote(T("Dictionary: Wiktionary") + (turkish.length ? T(" and FreeDict") : ""));
   else if (turkish.length) addNote(T("Dictionary: FreeDict"));
   if (!offline) addNote(T("Looked up online"));
-  dict = { lemma: found?.lemma || "", shown: entry.lemma || word };
+  dict = { kind: found?.kind, lemma: found?.lemma || "", shown: entry.lemma || word };
   settle();
   placeSheet(rect);
 }
