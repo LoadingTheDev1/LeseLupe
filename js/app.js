@@ -165,7 +165,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v35"; // the same as VERSION in sw.js
+const APP = "leselupe-v36"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -395,7 +395,7 @@ async function renderLibrary() {
       }
       tiles.push(...online.filter((o) => !schoolBook(o.catalogId) && o.lang === lang && shelfOf({ shelf: o.grade }) === settings.shelf && !books.some((b) => b.id === "online-" + o.id)).map(onlineTile));
       tiles.push(...here.filter((b) => !b.catalogId && b.lang === lang).sort((a, b) => b.addedAt - a.addedAt).map(tileOf));
-      if (tiles.length) panel.append(h("section", {}, h("h2", { class: "shelf-title " + langClass(lang) }, LANG_NAMES[lang] || lang), h("div", { class: "covers" }, tiles)));
+      if (tiles.length) panel.append(h("section", {}, h("h2", { class: "shelf-title " + langClass(lang) }, LANG_NAMES[lang] || lang), lang === "tr" ? h("p", { class: "fine shelf-note" }, T("There is no translation for Turkish books, so don't use it for those")) : null, h("div", { class: "covers" }, tiles)));
     }
     if (!panel.children.length) {
       panel.append(h("div", { class: "empty" }, h("h2", {}, T("Your own books go here")), h("p", {}, T("Anything you import that isn't on a school list shows up in this tab.")),

@@ -224,6 +224,7 @@ const TR = {
   "Deleted “{0}”": "“{0}” silindi",
   "New list name": "Yeni listenin adı",
   "+ New list": "+ Yeni liste",
+  "There is no translation for Turkish books, so don't use it for those": "Çeviri türkçe kitaplar için yok onlar içinde kullanma bari",
   "{0} saved word is left out, because it has no meaning in {1}.": "{0} kayıtlı kelime oyunda yok, çünkü {1} anlamı bulunamadı.",
   "{0} saved words are left out, because they have no meaning in {1}.": "{0} kayıtlı kelime oyunda yok, çünkü {1} anlamları bulunamadı.",
   "New list": "Yeni liste",

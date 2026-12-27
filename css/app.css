@@ -240,6 +240,7 @@ legend + * { clear: both; }
 .grades button:focus-visible { outline-offset: -4px; }
 .shelf > * + * { margin-top: 40px; }
 .shelf-title { display: flex; align-items: center; gap: 10px; font-size: 1.75rem; margin-bottom: 16px; }
+.shelf-note { margin: -8px 0 16px; }
 .shelf-title[class*="l-"]::before { content: ""; width: 14px; height: 22px; background: var(--c); }
 .wrap > .class-row { margin-top: 28px; }
 .wrap > .shelf-title { margin: 32px 0 0; }
