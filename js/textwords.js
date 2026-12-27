@@ -49,7 +49,7 @@ async function one({ word: typed, sentence, at }, lang, target) {
     if (lang === "de" && first.pos === "noun") article = ARTICLE[first.gender] || "";
   }
   let tr = "";
-  if (lang === "en") { const t = await englishTurkish(word); lemma = t.base; tr = t.list.slice(0, 3).join(", "); }
+  if (lang === "en") { const t = await englishTurkish(word); lemma = t.base; tr = t.list.slice(0, 3).join(", "); if (t.list[0] === "özel isim") return null; }
   else if (target === "tr" && lang === "de") tr = (known || await toTurkish(lemma, "de")).slice(0, 3).join(", ");
   if (!tr && !def) return null;
   return { typed, fixed, word, lemma: (article ? article + " " : "") + lemma, pos, tr: tr || def, inEnglish: !tr && target === "tr", def, unsure, sentence: line };

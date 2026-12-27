@@ -1,5 +1,7 @@
 // Hand-written meanings for everyday words, because FreeDict is weakest exactly there. First drafts, no teacher has checked them.
 import { EN_COMMON, DE_COMMON } from "./common.js";
+import { DE_BOOKS, PEOPLE, PLACES } from "./common-de.js";
+import { EN_BOOKS } from "./common-en.js";
 const table = (s) => new Map(s.trim().split("\n").flatMap((l) => l.split(";")).map((x) => x.trim().split("=")).filter((x) => x.length === 2).map(([k, v]) => [k, v.split(",").map((t) => t.trim())]));
 const EN_OWN = table(`
 hi=merhaba, selam;hello=merhaba;hey=hey, selam;bye=hoşça kal, güle güle;goodbye=hoşça kal;please=lütfen;thanks=teşekkürler;thank=teşekkür etmek;sorry=üzgün, özür dilerim;yes=evet;no=hayır;ok=tamam;okay=tamam;welcome=hoş geldin
@@ -39,7 +41,7 @@ heilig=kutsal;besorgt=endişeli;umblicken=etrafına bakmak;Frevel=günah, suç, 
 Kundschaft=müşteriler, haber;martern=işkence etmek;heraufkommen=yukarı çıkmak;vornehm=soylu, seçkin;schlecht=kötü;stumm=dilsiz, sessiz;Eintritt=giriş;empfangen=karşılamak, almak;verschaffen=sağlamak;höchst=son derece;verschwinden=kaybolmak;Schutz=koruma;sträuben=direnmek;fortführen=sürdürmek, götürmek;gelinde=yumuşak, hafif;Schoß=kucak;Streit=kavga, tartışma;völlig=tamamen;verfluchen=lanet etmek;klar=açık, net;ausbrechen=patlak vermek, kaçmak;dulden=katlanmak, izin vermek;lauter=daha yüksek sesle, bir sürü;drohend=tehditkâr;nieder=alçak, aşağı;verweisen=kovmak, işaret etmek;heilsam=yararlı, iyileştirici;begehen=işlemek, yapmak;schlagend=ikna edici, çarpıcı;Gekreische=çığlık, bağrışma;Lügen=yalanlar;bekannt=tanınmış, bilinen;Wunder=mucize;vorbei=geçmiş, bitmiş;liebenswürdig=sevimli, nazik;gäbe=verirdi`);
 
 // common.js wins where both have a word.
-export const EN_TR = new Map([...EN_OWN, ...table(EN_COMMON)]), DE_TR = new Map([...DE_OWN, ...table(DE_COMMON)]);
+export const EN_TR = new Map([...table(EN_BOOKS), ...EN_OWN, ...table(EN_COMMON)]), DE_TR = new Map([...table(DE_BOOKS), ...DE_OWN, ...table(DE_COMMON)]);
 
 // Texting short forms: what is meant, then Turkish, then English.
 const slang = (s) => new Map(s.trim().split("\n").flatMap((l) => l.split(";")).map((x) => x.trim().split("|")).filter((x) => x.length === 4).flatMap(([k, full, tr, en]) => k.split(",").map((w) => [w.trim(), { full, tr, en }])));
@@ -48,3 +50,5 @@ export const SLANG = {
   de: slang(`hab|habe|sahip olmak|have;nix|nichts|hiçbir şey|nothing;ne|eine|bir|a;kp|kein Problem, kein Plan|sorun değil, bilmem|no problem, no idea;vllt,viell|vielleicht|belki|maybe;iwie|irgendwie|bir şekilde|somehow;iwas|irgendwas|bir şey|something;hdl|hab dich lieb|seni seviyorum|love you;lg|liebe Grüße|sevgiler|best wishes;mfg|mit freundlichen Grüßen|saygılarımla|kind regards;wmds|was machst du so?|ne yapıyorsun?|what are you doing?;moin|guten Tag|merhaba|hello;ka|keine Ahnung|hiçbir fikrim yok|no idea;bzw|beziehungsweise|ya da, daha doğrusu|or rather;zb|zum Beispiel|örneğin|for example;digga,diggah|Kumpel|kanka|mate;kannste|kannst du|yapabilir misin|can you;haste|hast du|sende var mı|do you have;gehts|geht es|nasıl gidiyor|is it going;wars|war es|öyle miydi|was it;gibts|gibt es|var mı|is there`),
   tr: slang(`slm|selam|selam|hi;mrb,mrhb|merhaba|merhaba|hello;nbr,naber|ne haber?|ne haber?|what's up?;tmm|tamam|tamam|okay;tşk,tsk,tşkler|teşekkürler|teşekkürler|thanks;bişey,bisey,bişi|bir şey|bir şey|something;napıyon,napıyosun,napiyon|ne yapıyorsun?|ne yapıyorsun?|what are you doing?;bi|bir|bir|a, one;yaa|ya|ya|oh, hey;kib|kendine iyi bak|kendine iyi bak|take care;knk,kanka|arkadaş|arkadaş|buddy;inş|inşallah|inşallah|hopefully;abi,abicim|ağabey|ağabey|big brother;geliyom|geliyorum|geliyorum|I'm coming;gidiyom|gidiyorum|gidiyorum|I'm going;bilmiyom|bilmiyorum|bilmiyorum|I don't know;sjk|şaka|şaka|joke;herkez|herkes|herkes|everyone;yanlız|yalnız|yalnız|alone;yalnış|yanlış|yanlış|wrong;birşey|bir şey|bir şey|something;herşey|her şey|her şey|everything;hiçbirşey|hiçbir şey|hiçbir şey|nothing`),
 };
+/** Names in the school's books. */
+export const NAMES = new Map([...PEOPLE.split(" ").map((x) => [x, "özel isim"]), ...PLACES.split(" ").map((x) => [x, "yer adı"])]);

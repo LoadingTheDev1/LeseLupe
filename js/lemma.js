@@ -1,6 +1,6 @@
 // Finds the dictionary entry behind a word in a text: inflected forms, German separable verbs and
 // compounds, old spelling, Turkish suffixes. `load(dict, shard)` returns one parsed dictionary file.
-import { EN_TR, DE_TR } from "./everyday.js";
+import { EN_TR, DE_TR, NAMES } from "./everyday.js";
 import { small } from "./small.js";
 import { SHARDS, shardOf, lower } from "./dictkey.js";
 
@@ -219,6 +219,9 @@ export function englishStems(word) {
 
 /** Turkish equivalents of a base form, from FreeDict. */
 export async function toTurkish(word, lang) {
+  // "Als", "Wenn" and "ABER" are the little words, only at the start of a sentence or in a heading. For words in -n the capital counts: "das Essen".
+  const small = lang === "de" && !DE_TR.has(word) && upper(word) && !/n$/.test(word) ? DE_TR.get(lower(word, "de")) : null;
+  if (small) return small;
   if (lang === "de") return DE_TR.get(word) || tidyGerman(word, await raw("de-tr", lower(word, "de")));
   return lang === "en" ? (await englishTurkish(word)).list : [];
 }
@@ -237,13 +240,20 @@ function tidyGerman(word, list) {
 const tidy = (list) => [...new Set((list || []).map((x) => x.split(/\.\s+(?=\p{L})/u)[0].replace(/\([^()]*\)/g, " ").replace(/\s+/g, " ").replace(/[\s.;:]+$/, "").trim()).filter((x) => x && !/[()]|-led\b|^(can|ride|will|shall|who|show|grind|his|their|theirs|foreign|forestry|Oregon|staffs)$|\b(the|of|His|Her|United States|World|and)\b/.test(x)))];
 // The base form that is in the dictionary, with its Turkish meanings ("carried" gives "carry").
 export async function englishTurkish(word) {
-  const w = word.toLowerCase(), stems = englishStems(word);
+  const w = word.toLowerCase().replace(/[’‘]/g, "'"), stems = englishStems(word); // books print "don’t" with a curly mark
   if (EN_TR.has(w)) return { base: w, list: EN_TR.get(w) };
   // "finger" and "family" are words of their own, not forms of "fing" and "fami"; "bigger" has no entry and goes on to "big".
   if (/(er|est|ly)$/.test(w) && !Object.hasOwn(EN_IRREGULAR, w)) { const own = tidy(await raw("en-tr", w)); if (own.length) return { base: w, list: own }; }
   for (const s of stems) if (EN_TR.has(s)) return { base: s, list: EN_TR.get(s) };
   for (const s of stems) { const list = tidy(await raw("en-tr", s)); if (list.length) return { base: s, list }; }
   return { base: word, list: [] };
+}
+// People and places in the school's books. Without this list "Bärlachs" would be "bear" and "salmon".
+function bookName(word) {
+  if (!upper(word)) return null;
+  const plain = word.length > 2 && word === word.toUpperCase() ? word[0] + word.slice(1).toLowerCase() : word;
+  for (const w of [plain, plain.replace(/['’]?s$/, "")]) if (NAMES.has(w)) return { lemma: w, entries: [{ word: w, pos: "name", gender: "", defs: [NAMES.get(w) === "yer adı" ? "name of a place" : "name of a person"] }], tr: [NAMES.get(w)], kind: w === word ? "exact" : "form", uncertain: false, others: [] };
+  return null;
 }
 // Some people are listed only as "Lehrer:in". Give the ordinary words, "der Lehrer" and "die Lehrerin", instead.
 async function person(word) {
@@ -266,6 +276,15 @@ const VERB_NEXT = new Set("ich du er sie es wir ihr man mich dich sich uns euch 
 const NOUN_NEXT = new Set("und oder ist war sind des der eines einer".split(" "));
 const NOUN_WINS = new Set("frau licht zeit angst schuld feind freund schmuck kraft pest rat ruhe sturm".split(" ")); // the lower-case word is rare
 const NOUN_IF_NEXT = new Set("leben recht weg regen dank not wissen essen vertrauen schweigen".split(" ")); // "Leben ist …", but "Leben Sie wohl"
+// Rare adjectives that look like the past of a common verb: "brach" (fallow), "galt" (giving no milk).
+const OLD_PAST = new Set(["brach", "galt", "wusch", "gestanden"]);
+const HAVE = /^(habe?|hast|hat|habt|haben|hatte|hattest|hatten|hattet|hätte|hättest|hätten|hättet)$/i;
+/** A participle at the end of its clause with "haben" in the same clause: "weil er sie verletzt hat". */
+function withHave(sentence, start, word) {
+  if (!sentence || start < 0) return false;
+  const words = (s) => s.match(/[\p{L}\p{M}]+/gu) || [], before = words(sentence.slice(0, start).split(/[,;:.!?…–—»«“”"()]/).at(-1)), after = words(sentence.slice(start + word.length).split(/[,;:.!?…–—»«“”"()]/)[0]);
+  return after.length ? HAVE.test(after[0]) : before.some((w) => HAVE.test(w));
+}
 /** `low` is the lower-case reading that would win otherwise. */
 function nounFirst(word, sentence, start, low) {
   if (!sentence) return true; // a saved word: here the capital letter does count
@@ -303,6 +322,13 @@ export async function lookup(word, lang, sentence = "", at = null) {
   const start = at ?? sentence.indexOf(word), first = !sentence || start <= 0 || /[.!?…:„“"»«()–—]\s*$/.test(sentence.slice(0, start));
   const little = small(word, sentence, start, first || /\n\s*$/.test(sentence.slice(0, start)));
   if (little) return little;
+  const name = bookName(word);
+  if (name) return name;
+  // "Friedrich Dürrenmatt, Der Richter …": a title in the middle of a sentence. "das Sein" is a noun of its own.
+  if (upper(word) && !first) {
+    const title = small(word, sentence, start, true);
+    if (title && /^(article|determiner|pronoun|preposition|conjunction)$/.test(title.entries[0].pos) && !(await exact(word, "de"))?.entries.some((e) => e.word === word && e.pos !== "name")) return title;
+  }
   const direct = async (w) => {
     const x = await exact(w, "de");
     if (!x) return null;
@@ -315,7 +341,9 @@ export async function lookup(word, lang, sentence = "", at = null) {
     if (!found.length) for (const l of [...new Set([...x.entries.map((e) => e.word), ...x.of])]) { const e = await entriesOf(l, "de"); if (e.length) found.push({ lemma: l, entries: e }); }
     if (!found.length) return null;
     // Prefer everyday readings over names; at a sentence start prefer the lower-case word.
-    const rank = (f) => (f.entries.every((e) => e.pos === "name") ? 4 : 0) + (first && upper(f.lemma) ? 1 : 0) + (f.own ? 0 : .5);
+    // Between two verbs the everyday one: "getroffen" is "treffen", not "triefen".
+    const isVerb = (f) => f.entries.some((e) => e.pos === "verb"), usual = found.some((f) => isVerb(f) && DE_TR.has(f.lemma));
+    const rank = (f) => (f.entries.every((e) => e.pos === "name") ? 4 : 0) + (first && upper(f.lemma) ? 1 : 0) + (f.own ? 0 : .5) + (isVerb(f) && !DE_TR.has(f.lemma) && usual ? .1 : 0);
     found.sort((a, b) => rank(a) - rank(b));
     const front = (f) => { if (f) found.unshift(...found.splice(found.indexOf(f), 1)); };
     if (/^Tagen?$/.test(w)) found.unshift({ lemma: "Tag", entries: await entriesOf("Tag", "de") });
@@ -327,6 +355,16 @@ export async function lookup(word, lang, sentence = "", at = null) {
       const verb = (await entriesOf(w.toLowerCase(), "de")).filter((e) => e.pos === "verb"); // "das Lachen" is "lachen", not "die Lache"
       if (verb.length) found.unshift({ lemma: w.toLowerCase(), entries: verb });
     } else if (upper(w) && /en$/.test(w)) front(found.find((f) => f.lemma === w.slice(0, -1) && /^[mf]/.test(f.entries[0].gender || "") && found[0].lemma === w.slice(0, -2))); // "Reisen" is "Reise", not "Reis"
+    // "meine liebe Mutter", but "ich liebe Musik"
+    if (!upper(w) && !found[0].own && isVerb(found[0]) && /(^|\P{L})(der|die|das|de[nmrs]|ein|eine[nmrs]?|(mein|dein|sein|ihr|unser|eur)e?[nmrs]?|liebe)\s+$/iu.test(sentence.slice(0, Math.max(0, start))) && /^\s+\p{Lu}/u.test(sentence.slice(start + word.length))) front(found.find((f) => f.entries.some((e) => e.pos === "adjective")));
+    // "geöffnet" and "passiert" have an entry of their own, but no Turkish one: the verb explains them better.
+    // "Er hat sie verletzt" is the verb, "Er ist verletzt" the adjective.
+    if (!upper(w) && found[0].own && found[0].lemma === w && found[0].entries.every((e) => e.pos !== "verb") && (OLD_PAST.has(w) || (/^(ge|ver|be|er|ent|zer|über|unter)\p{L}+(t|en)$/u.test(w) && w !== "bereit" && withHave(sentence, start, word)))) front(found.find((f) => f !== found[0] && f.entries.some((e) => e.pos === "verb")));
+    if (!upper(w) && /t$|en$/.test(found[0].lemma) && found[0].entries.some((e) => e.pos === "adjective") && !(await toTurkish(found[0].lemma, "de")).length) {
+      let verb = found.find((f) => f !== found[0] && f.entries.some((e) => e.pos === "verb"));
+      if (!verb && found[0].lemma !== w) for (const l of (await exact(found[0].lemma, "de"))?.of || []) { const e = (await entriesOf(l, "de")).filter((x) => x.pos === "verb"); if (e.length) { verb = { lemma: l, entries: e }; found.push(verb); break; } }
+      front(verb);
+    }
     if (first && upper(w) && !upper(found[0].lemma)) {
       const noun = found.find((f) => f.own && f.lemma === w && f.entries.some((e) => e.pos === "noun"));
       if (noun && nounFirst(word, sentence, start, found[0])) found.unshift(...found.splice(found.indexOf(noun), 1));
@@ -357,5 +395,7 @@ export async function lookup(word, lang, sentence = "", at = null) {
   return null;
 }
 
+/** English writes only names with a capital in the middle of a sentence. For words that have no meaning anywhere. */
+export const looksLikeName = (word, sentence = "", at = -1) => /^\p{Lu}\p{Ll}/u.test(word) && at > 0 && !/(^|[.!?…:“”"‘«»–—\n]\s*)$/.test(sentence.slice(0, at));
 /** True when the dictionary only knows the word as a name, so the AI needn't be asked. */
 export const isName = (found) => !!found?.entries.length && found.entries.every((e) => e.pos === "name");

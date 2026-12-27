@@ -1,4 +1,5 @@
 // On-device sentence translation (Mozilla models + Bergamot WASM). Nothing leaves the device.
+import { moreWords, phrase, easeGerman, easeEnglish, finishTurkish, undouble, noAm, nameBack, speaker } from './ease.js';
 const base = new URL('../', import.meta.url);
 const FILES = { model: 'model.bin.gz', shortlist: 'lex.bin.gz', vocab: 'vocab.spm.gz' };
 const CACHE = 'leselupe-models-v1';
@@ -64,7 +65,7 @@ function load(pair) {
   if (!loaded.has(pair)) loaded.set(pair, (async () => {
     const [from, to] = pair.split('-');
     const [model, shortlist, vocab] = await Promise.all(urls(pair).map(getFile));
-    await call('loadTranslationModel', { from, to }, { model, shortlist, vocabs: [vocab] });
+    await call('loadTranslationModel', { from, to }, { model, shortlist: moreWords(shortlist), vocabs: [vocab] });
   })().catch(e => { loaded.delete(pair); throw e; }));
   return loaded.get(pair);
 }
@@ -100,31 +101,22 @@ export async function prepare(from, to) {
   } finally { if (!--busy) goal = 0; }
   keepEngine().catch(() => {});
 }
-// The small English-Turkish model trips over quotation marks and "go on" ("Willst du weitergehen?" became " demek istiyor musun").
-/** English (from the first step or from the book) made easier for the Turkish step: {text, quoted}. */
-export function easeEnglish(text) {
-  const inner = /^\s*[“”"„»«‘‚]([^“”"„»«]+)[”“"«»’]\s*$/u.exec(text);
-  const plain = (inner ? inner[1] : text).trim()
-    .replace(/\b([Gg])o on(?=\s*[?.!,"”]|\s*$)/g, (m, g) => (g === 'G' ? 'Continue' : 'continue'))
-    .replace(/^You want to ([^?.!]*\?)/, 'Do you want to $1');
-  return { text: plain, quoted: !!inner };
-}
-/** The Turkish without the dialogue dash the model likes to add, and with the quotation marks back. */
-export function finishTurkish(text, quoted, source = '') {
-  const t = /^\s*[-–—]/.test(source) ? text.trim() : text.trim().replace(/^[-–]\s+/, '');
-  return quoted && t ? `“${t}”` : t;
-}
 export async function translate(text, from, to) {
   if (from === to) return { text, uncertain: false };
+  const who = from === 'de' ? speaker(text, to) : null;
+  if (who) { const r = await translate(who.rest, from, to); return { ...r, text: `${who.label} ${r.text}` }; }
+  const set = phrase(text, from, to);
+  if (set) return { text: set, uncertain: false };
   await prepare(from, to);
   const r = route(from, to);
-  const step = async (pair, t) => { const [from, to] = pair.split('-'); return (await call('translate', { models: [{ from, to }], texts: [{ text: t, html: false, qualityScores: false }] }))[0]; };
-  let out = { target: { text } };
+  const step = async (pair, t) => { const [from, to] = pair.split('-'); return (await call('translate', { models: [{ from, to }], texts: [{ text: t, html: false, qualityScores: false }] }))[0].target.text; };
+  let out = text;
   for (const p of r) {
-    const e = p === 'en-tr' ? easeEnglish(out.target.text) : null;
-    out = await step(p, e ? e.text : out.target.text);
-    if (e) out = { target: { text: finishTurkish(out.target.text, e.quoted, text) } };
+    if (p === 'en-tr') { const e = easeEnglish(out); out = finishTurkish(undouble(await step(p, e.text), text), e.quoted, text, e.text); }
+    else if (p === 'de-en') out = noAm(undouble(await step(p, easeGerman(out)), text), text);
+    else out = undouble(await step(p, out), text);
   }
-  if (!out.target.text.trim() && /\p{L}/u.test(text)) { reset(new Error('Translation engine restarted')); throw new Error('empty translation'); }
-  return { text: out.target.text, uncertain: r.length > 1 };
+  if (from === 'de') out = nameBack(out, text);
+  if (!out.trim() && /\p{L}/u.test(text)) { reset(new Error('Translation engine restarted')); throw new Error('empty translation'); }
+  return { text: out, uncertain: r.length > 1 };
 }

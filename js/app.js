@@ -5,7 +5,7 @@ import { joinPages } from "./pagetext.js";
 import { WORD_RE, wordAt, sentenceInBlocks, countWords } from "./text.js";
 import { translate, lookupWord, LANG_NAMES, onlineCharsToday, QuotaError, NeedsDownload, readyTranslation, cloudFits, explainWord, aiLimited } from "./translate.js";
 import * as engine from "./engine.js";
-import { lookup, toTurkish, englishStems, isName } from "./lemma.js";
+import { lookup, toTurkish, englishStems, isName, looksLikeName } from "./lemma.js";
 import { TEXT_LANGS, MAX_TEXT, MAX_LINK, cleanText, encodeText, decodeText, findCode, toFile, fromFile } from "./share.js";
 import { textWords } from "./textwords.js";
 import { bookSize, endTurn, makePages, offsetIn, openAt, pageControls, pdfSize, rangeIn, splitsWords, turnPage } from "./flip.js";
@@ -174,7 +174,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v49"; // the same as VERSION in sw.js
+const APP = "leselupe-v50"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1290,6 +1290,8 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
     try { turkish = found?.tr || await toTurkish(found?.lemma || word, src); } catch (e) { failed = e; }
   }
   if (token !== lookupToken) return;
+  const name = isName(found) || (src === "en" && !turkish.length && !failed && looksLikeName(word, full, at));
+  if (name && tgt === "tr" && !turkish.length) turkish = ["özel isim"]; // nothing to look up, and nothing to ask the AI
   const inClass = await classHit(word, found?.lemma, ...(src === "en" ? englishStems(word) : []));
   if (token !== lookupToken) return;
 
@@ -1353,7 +1355,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   if (missing) {
     const sure = found && (!found.uncertain || found.kind === "compound"), base = sure ? found.lemma : word;
     let r = null, err = null, info = null;
-    if (!isName(found) && cloudFits(src, tgt)) {
+    if (!name && cloudFits(src, tgt)) {
       const line = settings.cloud && navigator.onLine ? h("p", { class: "loading" }, T("Asking the AI…")) : null;
       if (line) { mainEl.append(line); placeSheet(rect); }
       info = await explainWord(base, src, tgt, settings, () => token === lookupToken);
@@ -1391,7 +1393,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
 
   entry.uncertain = guessed;
   // The dictionary can be wrong. The AI is asked only when a student taps this, and its answer is kept for everyone.
-  if (src !== tgt && cloudFits(src, tgt) && settings.cloud && !fromAI && (turkish.length || defs.length) && !inClass) extraEl.append(doubtBox());
+  if (src !== tgt && cloudFits(src, tgt) && settings.cloud && !fromAI && !name && (turkish.length || defs.length) && !inClass) extraEl.append(doubtBox());
   if (found && whyText(found)) extraEl.append(h("p", { class: "fine" }, whyText(found)));
   if (guessed) mainEl.prepend(h("p", { class: "unsure" }, T("Best guess, check it against the sentence")));
   if (found?.others.length) {
