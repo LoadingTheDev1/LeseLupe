@@ -167,7 +167,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v55"; // the same as VERSION in sw.js
+const APP = "leselupe-v56"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1423,7 +1423,7 @@ async function translateInto(box, text, src, tgt, token, onDone, onLayout, opts 
     const r = await translate(text, src, tgt, { ...opts, file: bookTranslations(tgt) });
     if (old()) return;
     box.replaceChildren(h("p", { lang: tgt }, r.text));
-    const backup = cloudFits(src, tgt) && r.engine === "device";
+    const backup = (cloudFits(src, tgt) || src === "en") && r.engine === "device";
     if (r.uncertain || backup) box.append(h("p", { class: "unsure" }, backup ? aiLimited() ? T("Today's AI limit is used up, so this is less exact. Try again later.") : T("Less exact: the better translator can't be reached right now") : T("Translated through English, so details can be wrong")));
     onDone(r);
   } catch (e) {

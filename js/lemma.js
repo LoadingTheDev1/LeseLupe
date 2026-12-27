@@ -92,11 +92,20 @@ async function verbLemmas(word, lang) {
   for (const l of x.of) if (!upper(l) && (await entriesOf(l, lang)).some((e) => e.pos === "verb")) out.add(l);
   return [...out];
 }
+const STAY = { stehen: ["durmak", "to stop, to stand still"], sitzen: ["oturup kalmak", "to stay seated"], liegen: ["yatıp kalmak", "to stay lying"], hängen: ["takılıp kalmak", "to get caught, to stick"], stecken: ["saplanıp kalmak", "to get stuck"] };
+const STAYS = /^(ge)?bl(ei|ie)b(e|st|t|en)?$/i;
+// They look like a form of "malen", "langen", "gleichen" … but in front of a prefix they never are: "Er ruft noch mal an", "Sie sieht ihn lange an".
+const NOT_SPLIT = /^(mal|langer?|gleich|bitte|bleich|sein(e[nmrs]?)?|\p{L}+end)$/iu;
 // "rufe ... an" -> anrufen. Works when the verb or its prefix is tapped.
 async function separable(word, sentence, at) {
   const start = at ?? sentence.indexOf(word);
-  if (start < 0) return null;
+  if (start < 0 || NAMES.has(word)) return null; // "Nick steigt ein" is no "einnicken"
   const tail = clauseAfter(sentence, start + word.length), w = word.toLowerCase();
+  // "Er bleibt vor dem Haus stehen", tapped on either word.
+  const stay = Object.hasOwn(STAY, w) ? w : STAYS.test(w) ? tail.find((x) => Object.hasOwn(STAY, x)) : "";
+  const other = stay === w ? (STAYS.test(tail[0] || "") ? tail[0] : !tail.length && clauseBefore(sentence, start).find((x) => STAYS.test(x))) : stay;
+  if (stay && other) return { lemma: stay + " bleiben", entries: [{ word: stay + " bleiben", pos: "verb", gender: "", defs: [STAY[stay][1]] }], tr: [STAY[stay][0]], parts: stay === w && tail.length ? [word, other] : stay === w ? [other, word] : [word, other] };
+  if (NOT_SPLIT.test(w)) return null;
   const join = async (verb, prefix) => {
     for (const v of await verbLemmas(verb, "de")) {
       const e = (await entriesOf(prefix + v, "de")).filter((x) => x.pos === "verb");
@@ -112,7 +121,7 @@ async function separable(word, sentence, at) {
     // "Er steigt aus und ruft sie an": the part after "und" comes first, the rest only if there is no verb in it ("Er stand schnell und leise auf").
     const before = clauseBefore(sentence, start), cut = before.findLastIndex((x) => /^(und|oder|aber|denn|sondern)$/i.test(x)) + 1;
     for (const part of cut ? [before.slice(cut), before.slice(0, cut - 1)] : [before]) for (let i = 0; i < part.length; i++) {
-      if (upper(part[i]) && part[i] !== before[0]) continue;
+      if ((upper(part[i]) && part[i] !== before[0]) || NAMES.has(part[i]) || NOT_SPLIT.test(part[i])) continue;
       const r = await join(part[i].toLowerCase(), w);
       if (r) return r;
     }
@@ -121,11 +130,23 @@ async function separable(word, sentence, at) {
 }
 
 const LINK = ["", "s", "es", "n", "en", "er", "e", "ens"];
+/** Some jobs are only listed for women. "Besitzer" is the man, not "Besitzerin" and not a form of "besitzen". */
+const MEN = { Besitzer: "owner", Erzieher: "nursery teacher, educator", Hersteller: "manufacturer", Ausbilder: "instructor" };
+async function man(word) {
+  if (!upper(word) || !/er$/.test(word)) return null;
+  const her = (await entriesOf(word + "in", "de")).filter((x) => x.pos === "noun").flatMap((x) => x.defs).filter((d) => !/ of \p{Lu}/u.test(d));
+  const defs = MEN[word] ? [MEN[word]] : her.map((d) => d.replace(/\b(a )?(sexless or )?female /i, "").replace(/ \((female|woman)[^)]*\)/i, ""));
+  return defs.length ? { lemma: word, entries: [{ word, pos: "noun", gender: "m", defs }] } : null;
+}
 async function nounHead(s) {
   const cap = s[0].toUpperCase() + s.slice(1), x = await exact(cap, "de");
   if (!x) return null;
   const own = x.entries.filter((e) => e.pos === "noun" && e.word === cap);
   if (own.length) return { lemma: cap, entries: own };
+  const m = await man(cap);
+  if (m) return m;
+  const both = (await person(cap));
+  if (both && x.of.every((l) => l.includes(":"))) return { lemma: both.lemma, entries: both.entries };
   for (const l of x.of) { const e = (await entriesOf(l, "de")).filter((y) => y.pos === "noun"); if (e.length) return { lemma: l, entries: e }; }
   return null;
 }
@@ -214,11 +235,15 @@ export function englishStems(word) {
   add(/ies$/, "y", "ie"); add(/(s|x|z|ch|sh|o)es$/, "$1", "$1e"); add(/s$/, "");
   add(/ied$/, "y", "ie"); add(/([b-df-hj-np-tv-z])\1(ed|ing|er|est)$/, "$1", "$1$1"); add(/ed$/, "", "e"); add(/ing$/, "", "e");
   add(/ier$/, "y"); add(/iest$/, "y"); add(/er$/, "", "e"); add(/est$/, "", "e"); add(/ily$/, "y"); add(/ly$/, "");
+  // "hoped" is "hope": "hop" would double its last letter ("hopped").
+  const short = w.match(/^(.*[^aeiou][aeiouy][^aeiouwxy])(ing|ed|er|est)$/)?.[1], cut = out.indexOf(short), long = out.indexOf(short + "e");
+  if (short && cut > 0 && long > cut) { out.splice(long, 1); out.splice(cut, 0, short + "e"); }
   return [...new Set(out)].filter((x) => x === w || x.length > 2 || /^(go|do|be)$/.test(x)); // not "ths" to "th"
 }
 
 /** Turkish equivalents of a base form, from FreeDict. */
 export async function toTurkish(word, lang) {
+  if (/^\p{L}$/u.test(word) && !(lang === "en" && /^[aio]$/i.test(word))) return ["harf"]; // the old dictionary has "n" as "to practise"
   // "Als", "Wenn" and "ABER" are the little words, only at the start of a sentence or in a heading. For words in -n the capital counts: "das Essen".
   const small = lang === "de" && !DE_TR.has(word) && upper(word) && !/n$/.test(word) ? DE_TR.get(lower(word, "de")) : null;
   if (small) return small;
@@ -277,11 +302,12 @@ async function person(word) {
 }
 
 // At the start of a sentence the capital letter says nothing: "Himmel!" is the noun and no form of "himmeln", but "Macht auf!" is a verb.
-const VERB_FIRST = new Set("rede tritt macht soll tu tue pack fass fasse halt denke stand sage frage bitte danke glaube hoffe liebe suche reise lache wache ruf".split(" "));
+const VERB_FIRST = new Set("rede tritt macht soll tu tue pack fass fasse halt denke stand sage frage bitte danke glaube hoffe liebe suche lache wache ruf".split(" "));
 const VERB_NEXT = new Set("ich du er sie es wir ihr man mich dich sich uns euch mir dir ihm ihn ihnen ihrs ihr's er's sie's das den dem die einen ein eine mein meine meinen dein deine deinen sein seine seinen nicht nun nur doch mal jetzt wieder schnell sofort bitte".split(" "));
 const NOUN_NEXT = new Set("und oder ist war sind des der eines einer".split(" "));
-const NOUN_WINS = new Set("frau licht zeit angst schuld feind freund schmuck kraft pest rat ruhe sturm".split(" ")); // the lower-case word is rare
+const NOUN_WINS = new Set("frau licht zeit angst schuld feind freund schmuck kraft pest rat ruhe sturm raum verbrechen".split(" ")); // the lower-case word is rare
 const NOUN_IF_NEXT = new Set("leben recht weg regen dank not wissen essen vertrauen schweigen".split(" ")); // "Leben ist …", but "Leben Sie wohl"
+const PLURAL_WINS = new Set("daten orte stoffe türme schritte schlangen trolle gestalten bände russen boten".split(" ")); // "Schritte kommen näher"
 // Rare adjectives that look like the past of a common verb: "brach" (fallow), "galt" (giving no milk).
 const OLD_PAST = new Set(["brach", "galt", "wusch", "gestanden"]);
 const HAVE = /^(habe?|hast|hat|habt|haben|hatte|hattest|hatten|hattet|hätte|hättest|hätten|hättet)$/i;
@@ -296,7 +322,7 @@ function nounFirst(word, sentence, start, low) {
   if (!sentence) return true; // a saved word: here the capital letter does count
   const w = word.toLowerCase(), after = start < 0 ? undefined : sentence.slice(start + word.length).match(/^\s+([\p{L}\p{M}'’]+)/u)?.[1];
   const next = after?.toLowerCase().replace("’", "'");
-  if (NOUN_WINS.has(w)) return true;
+  if (NOUN_WINS.has(w) || (w === "schweigen" && !after)) return true; // the stage direction "Schweigen."
   if (low.own) return NOUN_IF_NEXT.has(w) && NOUN_NEXT.has(next);
   if (/^(gut|best|lieb|arm)e?[rsn]?$/.test(w)) return false;
   if (!low.entries.some((e) => e.pos === "verb")) return !after || !upper(after); // "Stille Nacht"
@@ -328,7 +354,7 @@ export async function lookup(word, lang, sentence = "", at = null) {
     if (plain) return { ...plain, kind: plain.kind === "exact" ? "form" : plain.kind };
   }
   const sep = sentence ? await separable(word, sentence, at) : null;
-  if (sep) return { lemma: sep.lemma, entries: sep.entries, kind: "separable", uncertain: true, others: [], parts: sep.parts };
+  if (sep) return { ...sep, kind: "separable", uncertain: !sep.tr, others: [] };
 
   const start = at ?? sentence.indexOf(word), first = !sentence || start <= 0 || /[.!?…:„“"»«()–—]\s*$/.test(sentence.slice(0, start));
   const little = small(word, sentence, start, first || /\n\s*$/.test(sentence.slice(0, start)));
@@ -348,6 +374,8 @@ export async function lookup(word, lang, sentence = "", at = null) {
     const fits = (l) => first || upper(l) === upper(w);
     const own = x.entries.filter((e) => fits(e.word) && e.word.toLowerCase() === w.toLowerCase());
     for (const name of [...new Set(own.map((e) => e.word))]) found.push({ lemma: name, entries: own.filter((e) => e.word === name), own: true });
+    const he = own.some((e) => e.pos === "noun") ? null : await man(w);
+    if (he) return [{ ...he, own: true }];
     for (const l of x.of) if (fits(l) && !found.some((f) => f.lemma === l)) { const e = await entriesOf(l, "de"); if (e.length) found.push({ lemma: l, entries: e }); }
     if (!found.length) for (const l of [...new Set([...x.entries.map((e) => e.word), ...x.of])]) { const e = await entriesOf(l, "de"); if (e.length) found.push({ lemma: l, entries: e }); }
     if (!found.length) return null;
@@ -379,6 +407,7 @@ export async function lookup(word, lang, sentence = "", at = null) {
     if (first && upper(w) && !upper(found[0].lemma)) {
       const noun = found.find((f) => f.own && f.lemma === w && f.entries.some((e) => e.pos === "noun"));
       if (noun && nounFirst(word, sentence, start, found[0])) found.unshift(...found.splice(found.indexOf(noun), 1));
+      else if (PLURAL_WINS.has(w.toLowerCase()) && !VERB_NEXT.has((sentence.slice(Math.max(0, start) + word.length).match(/^\s+(\p{L}+)/u)?.[1] || "").toLowerCase())) front(found.find((f) => upper(f.lemma) && f.entries.some((e) => e.pos === "noun")));
     }
     return found;
   };
@@ -395,6 +424,8 @@ export async function lookup(word, lang, sentence = "", at = null) {
     const f = list[0], others = list.slice(1, 3).map(({ lemma, entries }) => ({ lemma, entries }));
     return { lemma: f.lemma, entries: f.entries, kind: kind || (f.old ? "old" : f.own ? "exact" : "form"), uncertain: !f.own && others.length > 0, others };
   }
+  const men = /er[ns]$/.test(word) ? await man(word.slice(0, -1)) : null; // "den Spielern"
+  if (men) return { ...men, kind: "form", uncertain: false, others: [] };
   for (const p of PREFIXES) if (word.toLowerCase().startsWith(p) && word.length > p.length + 3) { // "hereintritt"
     for (const v of await verbLemmas(word.toLowerCase().slice(p.length), "de")) {
       const e = (await entriesOf(p + v, "de")).filter((x) => x.pos === "verb");

@@ -46,6 +46,15 @@ for (const [w, base, tr] of [["BAHNHOFSVORSTAND", "Bahnhofsvorstand", "istasyon 
   const r = await lookup(w, "de", "Und " + w + " dort.", 4), t = r?.tr || await toTurkish(r?.lemma || w, "de");
   if ((base && r?.lemma !== base) || (tr && t[0] !== tr) || !t.length) { bad++; console.log("FAIL book word", w, r?.lemma, t); }
 }
+// The same word in different sentences. The second part is what must be found: base form and first Turkish meaning.
+for (const [s, w, base, tr] of [["Es ist besser, fremd zu sein in der Fremde.", "sein", "sein", "olmak"], ["Er liebt sein Haus.", "sein", "sein", "onun"], ["Er bleibt vor dem Haus stehen.", "stehen", "stehen bleiben", "durmak"], ["Er bleibt vor dem Haus stehen.", "bleibt", "stehen bleiben", "durmak"], ["Sie stehen vor dem Haus.", "stehen", "stehen", "ayakta durmak"], ["Er bleibt heute zu Hause.", "bleibt", "bleiben", "kalmak"],
+  ["»Ja«, wiederholt Adrian leise.", "wiederholt", "wiederholen", "tekrarlamak"], ["Er hat wiederholt gefragt.", "wiederholt", "wiederholt", "tekrar tekrar"], ["Da kam der Besitzer.", "Besitzer", "Besitzer", "sahip"], ["Ein Arbeiter kam.", "Arbeiter", "Arbeiter", "işçi"], ["Er half den Spielern.", "Spielern", "Spieler", "oyuncu"], ["Die Teilnehmer warten.", "Teilnehmer", "Teilnehmer", "katılımcı"], ["Er stand am Fenster.", "Fenster", "Fenster", "pencere"], ["Nick steigt in das Spiel ein.", "ein", "einsteigen", "binmek"], ["Nick steigt in das Spiel ein.", "Nick", "Nick", "özel isim"],
+  ["Er ruft noch mal bei ihr an.", "mal", "mal", ""], ["Er ruft noch mal bei ihr an.", "an", "anrufen", ""], ["Sie sieht ihn lange an.", "lange", "lange", ""], ["Reise nach London.", "Reise", "Reise", ""], ["Schritte kommen näher.", "Schritte", "Schritt", "adım"], ["Das ist ’n tapferer Mann.", "n", "ein", "bir"]]) {
+  const r = await lookup(w, "de", s, s.search(new RegExp("(?<!\\p{L})" + w + "(?!\\p{L})", "u"))), t = r?.tr || await toTurkish(r?.lemma || w, "de");
+  if (r?.lemma !== base || (tr && t[0] !== tr)) { bad++; console.log("FAIL in a sentence", w, "|", s, "|", r?.lemma, t); }
+}
+// "hoped" is hope and "hopped" is hop.
+for (const [w, tr] of [["hoped", "ummak"], ["hopped", "zıplamak"], ["hated", "nefret etmek"], ["stared", "dik dik bakmak"], ["cared", "umursamak"], ["riding", "binmek"], ["opened", "açmak"], ["stopped", "durmak"], ["looked", "bakmak"], ["typical", "tipik"], ["biggest", "büyük"]]) { const t = await toTurkish(w, "en"); if (t[0] !== tr) { bad++; console.log("FAIL English form", w, t); } }
 const katzensofa = await lookup("Katzensofa", "de", "Das Katzensofa.", 4); if (katzensofa?.partsTr !== "kedi + kanepe") { bad++; console.log("FAIL parts", katzensofa?.partsTr); }
 for (const [w, l] of [["Haus", "de"], ["anrufen", "de"], ["windows", "en"], ["thought", "en"], ["looking", "en"]]) { const r = await toTurkish(w, l); if (!r.length) bad++; console.log(w, "=>", r.slice(0, 3).join(", ")); }
 console.log(bad ? bad + " failed" : "all passed"); process.exit(bad ? 1 : 0);

@@ -11,7 +11,7 @@ import * as db from "./db.js";
 import * as engine from "./engine.js";
 import { translateOnline, wordOnline, countMyMemory, BOOKS_URL } from "./online.js";
 import { askMyMemory } from "./mymemory.js";
-import { sentenceKey } from "./text.js";
+import { sentenceKey, withoutNotes } from "./text.js";
 import { EN_IRREGULAR } from "./lemma.js";
 
 // Read when shown, so the names follow the language of the site.
@@ -99,11 +99,12 @@ export async function readyTranslation(text, src, tgt, file) {
   text = text.trim();
   if (file) {
     if (!bookFiles.has(file)) { const p = fetch(file).then((r) => { if (!r.ok) throw new Error(); return r.json(); }); bookFiles.set(file, p); p.catch(() => bookFiles.delete(file)); }
-    const hit = (await bookFiles.get(file).catch(() => null))?.[sentenceKey(text)];
+    const all = await bookFiles.get(file).catch(() => null), hit = all?.[sentenceKey(text)] || all?.[sentenceKey(withoutNotes(text, src))];
     if (hit) return { text: hit, engine: "book" };
   }
   if (!cloudFits(src, tgt)) return null;
-  return (await db.get("cache", `ai1|${src}|${tgt}|${sentenceKey(text)}`).catch(() => null))?.v || null;
+  for (const s of new Set([text, withoutNotes(text, src)])) { const hit = await db.get("cache", `ai1|${src}|${tgt}|${sentenceKey(s)}`).catch(() => null); if (hit?.v) return hit.v; }
+  return null;
 }
 
 /** What a word means, for words the dictionary has nothing for: {base, meaning}, with an empty meaning for a name. MyMemory
@@ -151,6 +152,7 @@ export async function translate(text, src, tgt, { download = false, file = null,
   if (!text || src === tgt) return { text, engine: "none" };
   const ready = await readyTranslation(text, src, tgt, file);
   if (ready) return ready;
+  text = withoutNotes(text, src).trim();
   const fits = cloudFits(src, tgt), web = !local && navigator.onLine;
   if (fits && !local) {
     const mine = `mm1|${src}|${tgt}|${text}`, keep = (k, v) => { db.put("cache", { k, v, t: Date.now() }).catch(() => {}); return v; };

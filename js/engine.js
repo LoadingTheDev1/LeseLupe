@@ -110,5 +110,5 @@ export async function translate(text, from, to) {
   const step = async (pair, t) => { const [from, to] = pair.split('-'); return (await call('translate', { models: [{ from, to }], texts: [{ text: t, html: false, qualityScores: false }] }))[0].target.text; };
   const out = await easeTranslate(text, from, to, r, step);
   if (!out.trim() && /\p{L}/u.test(text)) { reset(new Error('Translation engine restarted')); throw new Error('empty translation'); }
-  return { text: out, uncertain: r.length > 1 };
+  return { text: out, uncertain: to === "tr" }; // the small model is right about half the time
 }

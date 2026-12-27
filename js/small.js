@@ -72,6 +72,7 @@ const POLITE = { Sie: ["you (polite)", "siz, sizi"], Ihnen: ["to you, you (polit
 const upper = (s) => /^\p{Lu}/u.test(s);
 const words = (s) => s.match(/[\p{L}\p{M}'’]+/gu) || [];
 
+const NOT_OWNED = /^(und|oder|ist|war|wäre|wird|würde|werden|im|am|an|auf|mit|von|vom|zu|zum|zur|für|bei|beim|aus|nach|um|als|wie|sollt?e?n?|muss|muß|müssen|kann|können|könnte|will|wollen|mag|darf|lassen)$/;
 /** The entry for a little word, or null. `first`: the word starts a sentence, so its capital letter says nothing. */
 export function small(word, sentence = "", start = -1, first = true) {
   if (upper(word) && !first) {
@@ -86,7 +87,11 @@ export function small(word, sentence = "", start = -1, first = true) {
     const who = /^(ich|er|man|wer|niemand|keiner|jeder|gott)$/i;
     return who.test(before.at(-1) || "") || who.test(after[0] || "") ? result({ lemma: "wissen", pos: "verb", defs: ["to know"], tr: ["bilmek"] }, word) : null;
   }
+  if ((w === "n" || w === "s") && start > 0 && /['’]/.test(sentence[start - 1])) return result(map.get(w === "n" ? "ein" : "es")[0], word); // "'n tapferer Mann"
+  if (w === "wiederholt") // "»Nein«, wiederholt Adrian" and "die Partie wiederholt", but "er hat wiederholt gesagt" is "again and again"
+    return !after.length || upper(after[0]) || /^(sich|der|die|das|den|er|sie|es|man|eine?n?|ihre?n?|seine?n?|diesen?|dieses)$/.test(after[0]) ? result({ lemma: "wiederholen", pos: "verb", defs: ["to repeat"], tr: ["tekrarlamak"] }, word) : null;
   if (!list) return null;
+  if (w === "sein" && (/^zu$/i.test(before.at(-1) || "") || NOT_OWNED.test(after[0] || ""))) return result(list.find((x) => x.pos === "verb"), word); // "um frei zu sein im Leben"
   const noun = after.slice(0, 3).some(upper) && !(/^(ich|wir)$/i.test(before.at(-1) || "") && /^mein/.test(w)) && !/^(ich|wir)$/i.test(after[0] || "");
   const hit = list.find((x) => x.noun && (noun || (start < 0 && !/^(sein|ihr)$/.test(w)))) || list.find((x) => !x.noun);
   return hit ? result(hit, word) : null;

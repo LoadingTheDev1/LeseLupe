@@ -127,4 +127,12 @@ export function sentenceInBlocks(blocks, i, offset) {
 }
 
 /** Finished translations are found by this form of a sentence. */
+const BEFORE_NUMBER = /(?<!\p{L})(von|bis|zwischen|um|ab|seit|mit|nach|vor|in|auf|über|unter|und|oder|etwa|circa|ca|rund|fast|knapp|gut|nur|noch|als|gegen|alle|mal|sind|waren|haben|hat|hatte|für|zu|aus|je|jeweils|mindestens|höchstens|kapitel|seite|nummer)[,;]?$/iu;
+const NO_ADJECTIVE = /^(eine?[nmrs]?|der|die|das|den|dem|des|meine?[nmrs]?|seine?[nmrs]?|ihre?[nmrs]?|keine?[nmrs]?)$/;
+/** A sentence without the footnote numbers and line numbers of a school book: "Das geht dich 5 nichts an.«10". "20 Kinder" and "3.50" stay. */
+export function withoutNotes(s, lang) {
+  let out = s.replace(/(?<=\p{Ll}{2})\d{1,2}(?=$|[\s.,;:!?…»«“”"’)\]–—])/gu, "").replace(/(?<=\p{L}[.!?…»«“”"’]{1,3})\d{1,2}(?=$|\s)/gu, "");
+  if (lang === "de" && !/(, \d{1,2} .*){2}/.test(s)) out = out.replace(/(?<=\p{Ll}[,;]?) (?:5|10|15|20|25|30) (?=(\p{Ll}+)(\s+\p{Lu})?)/gu, (all, next, noun, at) => BEFORE_NUMBER.test(out.slice(0, at)) || /^(und|oder|bis|mal|cm|km|m|kg|g)$/.test(next) || (noun && /e[nmrs]?$/.test(next) && !NO_ADJECTIVE.test(next)) ? all : " ");
+  return out;
+}
 export const sentenceKey = (s) => s.normalize("NFC").replace(/^[\s–—-]+/, "").replace(/\s+/g, " ").trim();

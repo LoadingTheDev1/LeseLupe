@@ -29,6 +29,13 @@ export async function readPage(page, pdfjs) {
     const m = pdfjs.Util.transform(view.transform, it.transform), size = Math.hypot(m[2], m[3]);
     if (!size || Math.abs(m[1]) > 0.02 * size || m[0] <= 0) continue; // turned text can't be tapped
     const x = m[4], y = m[5], width = it.width;
+    if (line && size < line.size * 0.85 && /^\s*(\d{1,3}|\*{1,3})?\s*$/.test(it.str)) { // the space behind it can be raised too
+      // A footnote number sits a little higher: "Nick starrt¹ auf die Tasche." It is no part of the sentence and must not end it.
+      const up = line.y - y;
+      if (up > -size * 0.2 && !/(^|[\s\d])[kcdm]?m\s*$/.test(line.chars.slice(-4).map((c) => c.c).join("")) && // but "20 m²"
+         up < line.size * 0.8 && x > line.r - size && x < line.r + line.size) { if (it.str.trim()) line.r = Math.max(line.r, x + width); continue; }
+      if (Number(it.str) % 5 === 0 && (x < line.x - size || x > line.r + size)) continue; // the line numbers 5, 10, 15 … in the margin
+    }
     if (!line || Math.abs(line.y - y) > size * 0.35 || x < line.r - size * 2) { line = { y, size, x, r: x, chars: [] }; lines.push(line); }
     if (it.str.trim() && size > line.size) line.size = size;
     if (line.chars.length && x - line.r > size * 0.15 && line.chars.at(-1).c !== " " && it.str[0] !== " ") line.chars.push({ c: " ", a: line.r, b: x });
