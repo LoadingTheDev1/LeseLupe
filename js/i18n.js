@@ -453,8 +453,6 @@ const TR = {
   "This PDF is too big ({0} MB). Up to {1} MB works. Try a smaller or compressed version.": "Bu PDF çok büyük ({0} MB). En fazla {1} MB olur. Daha küçük ya da sıkıştırılmış bir sürüm dene.",
   "AI translations": "Yapay zekâ çevirileri",
   " used today": " bugün kullanıldı",
-  "Backup when the AI is used up: MyMemory, {0} of {1} characters used today": "Yapay zeka bitince yedek: MyMemory, bugün {1} karakterden {0} kullanıldı",
-  "Backup when the AI is used up: MyMemory, a small limit for each internet connection. An email on the server raises it (README).": "Yapay zeka bitince yedek: MyMemory, her internet bağlantısı için küçük bir sınır var. Sunucuya e-posta eklenince artar (README).",
   "{0} sentences, {1} single words": "{0} cümle, {1} tek kelime",
   "Resets at {0}, in {1}": "Sıfırlanma: {0}, kalan süre {1}",
   "{0} words and sentences saved in total. Saved ones don't count again, and the books built into the app (Emilia Galotti, Der zerbrochene Krug) aren't counted here.": "Toplam {0} kelime ve cümle kayıtlı. Kayıtlı olanlar tekrar sayılmaz. Uygulamanın içindeki kitaplar (Emilia Galotti, Der zerbrochene Krug) buraya dahil değil.",

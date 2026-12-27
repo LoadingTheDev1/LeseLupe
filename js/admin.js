@@ -44,7 +44,6 @@ export async function renderAdmin(ui) {
       h("p", {}, h("strong", {}, T("{0} of {1}", n(tr.today), n(tr.perDay))), T(" used today")),
       h("p", {}, T("{0} sentences, {1} single words", n(tr.sentences ?? tr.today - (tr.words || 0)), n(tr.words || 0))),
       h("div", { class: "bar" }, h("span", { style: { width: Math.min(100, (100 * tr.today) / tr.perDay) + "%" } })),
-      tr.mymemory && h("p", {}, tr.mymemory.on ? T("Backup when the AI is used up: MyMemory, {0} of {1} characters used today", n(tr.mymemory.today), n(tr.mymemory.perDay)) : T("Backup when the AI is used up: MyMemory, a small limit for each internet connection. An email on the server raises it (README).")),
       h("p", {}, T("Resets at {0}, in {1}", reset.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }), left)),
       h("p", { class: "fine" }, T("{0} words and sentences saved in total. Saved ones don't count again, and the books built into the app (Emilia Galotti, Der zerbrochene Krug) aren't counted here.", n(tr.saved))));
   }

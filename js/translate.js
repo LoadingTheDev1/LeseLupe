@@ -1,7 +1,7 @@
 // Sentence translation, tried in order:
 //  1. Finished translations that come with a school book
-//  2. The AI on the Leselupe server; when it can't answer, the server asks MyMemory (mymemory.js)
-//  3. MyMemory straight from this device, only while the server has no email for it or can't be reached
+//  2. The AI on the Leselupe server
+//  3. MyMemory (mymemory.js), asked from this device because it refuses our server
 //  4. Mozilla's models running in the page (engine.js), then Chrome's built-in translator
 // Languages the server doesn't translate start at 4 and end with MyMemory.
 // Words come from the offline dictionary (dictionary.js); the Wiktionary lookup here covers other languages.
@@ -122,6 +122,17 @@ export async function explainWord(word, src, tgt, still = () => true) {
   } catch (e) { noteLimit(e); return null; }
 }
 
+// MyMemory gives every internet connection 5,000 free characters a day. After that, mostly on the school's Wi-Fi, the project's
+// email raises the limit to 50,000 for everyone together, so one device may only use a tenth of it.
+const EMAIL_SHARE = 5000;
+let freeFrom = 0; // when to try without the email again: the device may be on another connection by then
+async function byMyMemory(text, src, tgt, email) {
+  if (Date.now() >= freeFrom) try { return await askMyMemory(text, src, tgt); } catch (e) { if (e.code !== "limit") return null; freeFrom = Date.now() + 1800000; }
+  const day = "mm-" + new Date().toISOString().slice(0, 10), used = (await db.kvGet(day, 0).catch(() => 0)) || 0;
+  if (!email || used + text.length > EMAIL_SHARE) return null;
+  db.kvSet(day, used + text.length).catch(() => {});
+  return askMyMemory(text, src, tgt, email).catch(() => null);
+}
 export async function translate(text, src, tgt, { download = false, file = null, local = false } = {}) {
   text = text.trim();
   if (!text || src === tgt) return { text, engine: "none" };
@@ -130,15 +141,16 @@ export async function translate(text, src, tgt, { download = false, file = null,
   const fits = cloudFits(src, tgt), web = !local && navigator.onLine;
   if (fits && !local) {
     const mine = `mm1|${src}|${tgt}|${text}`, keep = (k, v) => { db.put("cache", { k, v, t: Date.now() }).catch(() => {}); return v; };
-    let direct = web && !download && text.length <= 1200;
-    if (direct) try {
-      const r = await translateOnline(text, src, tgt);
-      limited = r.why === "limit";
-      return r.by ? keep(mine, { text: r.text, engine: "online" }) : keep(`ai1|${src}|${tgt}|${sentenceKey(text)}`, { text: r.text, engine: "ai" });
-    } catch (e) { noteLimit(e); direct = !e.backup || e.backup === "setup"; } // its daily limit is for everyone, so nobody goes around it
+    const online = web && !download && text.length <= 1200;
+    let email = "";
+    if (online) try {
+      const v = { text: await translateOnline(text, src, tgt), engine: "ai" };
+      limited = false;
+      return keep(`ai1|${src}|${tgt}|${sentenceKey(text)}`, v);
+    } catch (e) { noteLimit(e); email = e.email; } // no connection or the limit is reached
     const old = await db.get("cache", mine).catch(() => null);
     if (old) return old.v;
-    const out = direct ? await askMyMemory(text, src, tgt).catch(() => null) : null;
+    const out = online ? await byMyMemory(text, src, tgt, email) : null;
     if (out) return keep(mine, { text: out, engine: "online" });
   }
   const key = `t6|${src}|${tgt}|${text}`;

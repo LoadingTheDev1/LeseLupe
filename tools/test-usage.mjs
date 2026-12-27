@@ -56,4 +56,14 @@ assert.deepEqual([admin.translations.words, admin.translations.sentences, admin.
 // A device that has used up its day is stopped before the AI is asked.
 usage.filter((u) => u.who.length === 17).forEach((u) => { u.n = 200; }); const n = asked.length;
 assert.deepEqual(await post("/word", { ...w, word: "frisch" }), [429, { error: "limit" }]); assert.equal(asked.length, n);
+
+// Only an app that says it can use MyMemory gets the project's email, and only when the AI can't answer.
+answer = new Error("4006: daily free allocation"); const ask = { ...s, text: "Er kam nie.", device: crypto.randomUUID() };
+assert.deepEqual(await post("/translate", { ...ask, backup: true }), [503, { error: "limit" }]); // none is set up
+env.MYMEMORY_EMAIL = "test@example.com";
+assert.deepEqual(await post("/translate", ask), [503, { error: "limit" }]);
+assert.deepEqual(await post("/translate", { ...ask, backup: true }), [503, { error: "limit", email: "test@example.com" }]);
+answer = "O hi\u00e7 gelmedi."; assert.deepEqual(await post("/translate", { ...ask, backup: true }), [200, { text: answer }]);
+usage.filter((u) => u.who.length === 16).forEach((u) => { u.n = 150; }); // this device has used up its share of the AI
+assert.deepEqual(await post("/translate", { ...ask, text: "Er kam selten.", backup: true }), [429, { error: "limit", email: "test@example.com" }]);
 console.log("usage: all passed");

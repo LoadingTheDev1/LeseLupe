@@ -84,12 +84,14 @@ async function translate(env, req) {
   const sentence = b.text.replace(/\s+/g, " ").trim(), key = hex(await crypto.subtle.digest("SHA-256", utf8(b.from + "|" + to + "|" + sentence)));
   const old = await env.DB.prepare("SELECT tr FROM translations WHERE id = ?").bind(key).first();
   if (old) return [200, { text: old.tr }];
-  if (!(await room(env, b.device, "", PER_DEVICE, PER_DAY))) return [429, { error: "limit" }];
+  // The app then asks MyMemory (js/mymemory.js). It gets the project's email for that from here (the secret MYMEMORY_EMAIL), so the address isn't in the public code.
+  const instead = (status, error) => [status, { error, ...(b.backup === true && text(env.MYMEMORY_EMAIL, 200, 5) ? { email: env.MYMEMORY_EMAIL.trim() } : {}) }];
+  if (!(await room(env, b.device, "", PER_DEVICE, PER_DAY))) return instead(429, "limit");
   let out = "";
   try {
     out = await askModel(env, PROMPT(LANG[b.from], LANG[to]), sentence, 700);
-  } catch (e) { return [503, { error: why(e) }]; } // the free allowance is used up, or both models are down
-  if (!/\p{L}/u.test(out) || out.length > sentence.length * 3 + 80) return [502, { error: "server" }];
+  } catch (e) { return instead(503, why(e)); } // the free allowance is used up, or both models are down
+  if (!/\p{L}/u.test(out) || out.length > sentence.length * 3 + 80) return instead(502, "server");
   await env.DB.prepare("INSERT OR IGNORE INTO translations (id, tr, added) VALUES (?, ?, ?)").bind(key, out, Date.now()).run();
   await count(env, b.device, "");
   return [200, { text: out }];
