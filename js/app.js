@@ -20,7 +20,7 @@ import { storedShare, downloadAll, downloading, autoDownload } from "./dictionar
 import { recognize } from "./recognize.js";
 import { isDue, schedule, queue, daysUntil } from "./srs.js";
 import { PICKS, fetchClassic, loadList, search } from "./gutenberg.js";
-import { SAMPLE_BOOK } from "./sample.js";
+import { SAMPLES } from "./sample.js";
 import { repair } from "./repair.js";
 import { meaningsIn } from "./meaning.js";
 import { T, setUi, locale, listLabel, posLabel } from "./i18n.js";
@@ -174,7 +174,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v42"; // the same as VERSION in sw.js
+const APP = "leselupe-v43"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -393,7 +393,7 @@ async function renderLibrary() {
     if (focus) { const t = tabs.querySelector('[aria-selected="true"]'); t.focus({ preventScroll: true }); t.scrollIntoView({ block: "nearest", inline: "center" }); }
     panel.textContent = "";
     if (failed && !seen) panel.append(h("p", { class: "error" }, T("The online books couldn't be loaded."), " ", h("button", { class: "btn small", onclick: () => { failed = false; draw(); getList(); } }, T("Try again"))));
-    const here = books.filter((b) => b.source !== "text" && shelfOf(b) === settings.shelf);
+    const here = books.filter((b) => b.source !== "text" && shelfOf(b) === settings.shelf && !(settings.shelf === "other" && sampleOf(b)));
     const langs = ["de", "en", "tr", ...new Set([...here, ...online].map((b) => b.lang).filter((l) => !["de", "en", "tr"].includes(l)))];
     for (const lang of langs) {
       const tiles = [];
@@ -409,8 +409,10 @@ async function renderLibrary() {
     }
     if (!panel.querySelector(".covers")) {
       panel.append(h("div", { class: "empty" }, h("h2", {}, T("Your own books go here")), h("p", {}, T("Anything you import that isn't on a school list shows up in this tab.")),
-        h("div", { class: "row-actions" }, h("button", { class: "btn", onclick: async () => { location.hash = "#/read/" + await saveNewBook(finalizeBook(structuredClone(SAMPLE_BOOK)), { source: "sample" }); } }, T("Try a short German story")), h("a", { class: "btn", href: "#/discover" }, T("Find free classics")))));
+        h("div", { class: "row-actions" }, h("a", { class: "btn", href: "#/discover" }, T("Find free classics")))));
     } else if (settings.shelf !== "other") panel.append(h("p", { class: "fine" }, T("White covers need your own PDF, EPUB or TXT. Your file stays on this device.")));
+    if (settings.shelf === "other") panel.append(h("section", {}, h("h2", { class: "shelf-title l-de" }, T("Practice texts")), h("p", { class: "fine shelf-note" }, T("Short stories and texts to try the app with, from easy (A1) to hard (B2).")),
+      h("div", { class: "covers" }, SAMPLES.map((s) => { const b = books.find((x) => sampleOf(x) === s); return b ? tileOf(b) : sampleTile(s); }))));
   };
   tabs.addEventListener("keydown", (e) => {
     const i = shelves.findIndex((s) => s.id === settings.shelf), n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: shelves.length - 1 }[e.key];
@@ -488,6 +490,9 @@ function schoolTile(c, later = null) {
 const onlineTile = (o) => h("div", { class: "tile-book" },
   h("button", { class: "tile-main", "aria-label": T("Read {0} by {1}", o.title, o.author), onclick: () => openOnline(o) }, cover(o), h("span", { class: "tile-state" }, T("Ready to read"))),
   schoolBook(o.catalogId)?.words ? h("a", { class: "tile-link", href: "#/class/" + o.catalogId }, T("Class words")) : null);
+const sampleOf = (b) => (b.source === "sample" && SAMPLES.find((s) => s.title === b.title)) || null;
+const sampleTile = (s) => h("div", { class: "tile-book" },
+  h("button", { class: "tile-main", "aria-label": T("Read {0} by {1}", s.title, s.author), onclick: async () => { location.hash = "#/read/" + await saveNewBook(finalizeBook(structuredClone(s)), { source: "sample", id: s.id }); } }, cover(s), h("span", { class: "tile-state" }, T("Ready to read"))));
 function ownTile(b, saved, open = null) {
   const pct = Math.round(b.progress?.percent || 0);
   const state = pct >= 99 ? T("Finished") : b.lastOpenedAt ? T("{0}% read", pct) : T("Ready to read");
@@ -1097,17 +1102,17 @@ function engineNote(engine) {
 let targetChanged = () => {}; // keeps the button in the reader's top bar up to date
 /** Turkish or English, right in the window. `again` opens the same word or sentence in the other language. */
 function targetSwitch(again) {
-  return h("div", { class: "to-lang", role: "group", "aria-label": T("Translate into") }, ["tr", "en"].map((t) =>
-    h("button", { "aria-pressed": String(settings.target === t), "aria-label": LANG_NAMES[t], onclick: () => { if (settings.target === t) return; chooseTarget(t); targetChanged(); again(); } }, t.toUpperCase())));
+  return h("div", { class: "to-lang", role: "group", "aria-label": T("Translate into") }, h("span", { "aria-hidden": "true" }, T("Translate into")), ["tr", "en"].map((t) =>
+    h("button", { "aria-pressed": String(settings.target === t), onclick: () => { if (settings.target === t) return; chooseTarget(t); targetChanged(); again(); } }, LANG_NAMES[t])));
 }
 function sheetFrame(titleNode, onSpeak, again) {
   sheet.textContent = "";
   const body = h("div", { class: "sheet-body" });
   sheet.append(
-    h("div", { class: "sheet-head" }, titleNode, targetSwitch(again),
+    h("div", { class: "sheet-head" }, titleNode,
       onSpeak ? h("button", { class: "icon-btn", "aria-label": T("Read aloud"), html: I.speak, onclick: onSpeak }) : null,
       h("button", { class: "icon-btn close", "aria-label": T("Close"), html: I.close, onclick: closeSheet })),
-    body);
+    targetSwitch(again), body);
   sheet.hidden = false;
   return body;
 }
