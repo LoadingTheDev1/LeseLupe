@@ -2,7 +2,7 @@
 import { T } from "./i18n.js";
 import * as db from "./db.js";
 import { isDue, schedule } from "./srs.js";
-import { choices, judge, shuffle, clock } from "./gamelogic.js";
+import { choices, distinct, judge, shuffle, clock } from "./gamelogic.js";
 
 export const GAMES = [
   { id: "quiz", name: "Quiz", text: "Pick the right meaning. Wrong ones come back.", min: 4 },
@@ -82,7 +82,7 @@ export function play(game, cards, set, ui) {
   }
 
   async function match() {
-    const first = shuffle(cards)[0], pairs = shuffle(cards.filter((c) => c.lang === first.lang && c.target === first.target)).slice(0, 6);
+    const first = shuffle(cards)[0], fits = shuffle(cards.filter((c) => c.lang === first.lang && c.target === first.target)), clear = distinct(fits, 6), pairs = clear.length < 4 ? fits.slice(0, 6) : clear;
     const kv = `match|${set.id}|${pairs.length}`, best = await db.kvGet(kv).catch(() => null);
     if (gone) return;
     const time = h("span", { class: "num match-time" }, clock(0)), missed = new Set();

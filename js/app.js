@@ -20,6 +20,7 @@ import { isDue, schedule, queue, daysUntil } from "./srs.js";
 import { searchGutenberg, fetchGutenbergBook } from "./gutenberg.js";
 import { SAMPLE_BOOK } from "./sample.js";
 import { repair } from "./repair.js";
+import { meaningsIn } from "./meaning.js";
 import { T, setUi, locale, listLabel, posLabel } from "./i18n.js";
 
 // ---------------------------------------------------------------- helpers
@@ -164,7 +165,7 @@ function applyLook() {
 
 // Sharing student texts is built but switched off. To bring it back: set this to true and add a "Texts" link (#/texts) to the menu in index.html.
 const TEXTS_ON = false;
-const APP = "leselupe-v34"; // the same as VERSION in sw.js
+const APP = "leselupe-v35"; // the same as VERSION in sw.js
 // Shown in the footer and in Settings.
 const MADE_BY = "LoadingTheDev1", MADE_BY_URL = "https://github.com/LoadingTheDev1";
 const credit = () => h("p", { class: "credit" }, T("Made by "), h("a", { href: MADE_BY_URL, target: "_blank", rel: "noopener" }, MADE_BY));
@@ -1228,7 +1229,7 @@ async function openWord(typed, sentence, rect, at = null, choice = null, asked =
   } catch (e) { failed = e; }
   let turkish = [];
   if (tgt === "tr" && (src === "de" || src === "en")) {
-    try { turkish = await toTurkish(found?.lemma || word, src); } catch (e) { failed = e; }
+    try { turkish = found?.tr || await toTurkish(found?.lemma || word, src); } catch (e) { failed = e; }
   }
   if (token !== lookupToken) return;
   const inClass = await classHit(word, found?.lemma, ...(src === "en" ? englishStems(word) : []));
@@ -1467,7 +1468,7 @@ async function renderWords() {
       } }, T("Delete list"))
     : null;
 
-  const played = { id: wordsState.list === "All" ? "all" : "list:" + wordsState.list, cards: usable(saved.filter((w) => w.tr && !isSentence(w) && (wordsState.list === "All" || w.list === wordsState.list)).map(fromSaved)) };
+  const played = { id: wordsState.list === "All" ? "all" : "list:" + wordsState.list, cards: usable((await meaningsIn(saved.filter((w) => w.tr && !isSentence(w) && (wordsState.list === "All" || w.list === wordsState.list)), settings.target, classList)).filter(Boolean).map(fromSaved)) };
   const noWords = !played.cards.length && withLists.length;
   wrap.append(
     h("div", { class: "head-row" }, h("div", {}, h("h1", {}, T("Words")), h("p", { class: "lede" }, T("Everything you saved, with the sentence it came from."))),
@@ -1705,7 +1706,7 @@ async function renderTextWords(id) {
 // ---------------------------------------------------------------- word games
 // A set is "all", "list:<name>", "book:<id>" or "class:<school book>"; class lists can be played without saving them first.
 async function gameSets() {
-  const words = (await db.getAll("words")).filter((w) => w.tr && !isSentence(w)), books = await db.getAll("books"), out = [];
+  const saved = (await db.getAll("words")).filter((w) => w.tr && !isSentence(w)), words = (await meaningsIn(saved, settings.target, classList)).filter(Boolean), books = await db.getAll("books"), out = [];
   const add = (id, name, group, cards, extra = {}) => { const u = usable(cards); if (u.length) out.push({ id, name, group, cards: u, ...extra }); };
   add("all", T("All my words"), "Your words", words.map(fromSaved));
   for (const n of await listNames()) add("list:" + n, listLabel(n), "Your lists", words.filter((w) => w.list === n).map(fromSaved), { list: n });
@@ -1714,6 +1715,7 @@ async function gameSets() {
     const l = await classList(c.id);
     if (l) add("class:" + c.id, c.title, "Class word lists", l.words.map((x) => fromClass(x, l.lang, settings.target)));
   }
+  out.leftOut = saved.length - words.length;
   return out;
 }
 // Quiz and Match need four words that share a language, for the wrong answers.
@@ -1741,13 +1743,14 @@ async function renderPlay(setId, gameId) {
     h("h1", {}, T("Word games")),
     h("label", { class: "field game-set" }, h("span", {}, T("Play with")), pick),
     gameTiles(set),
+    set.group !== "Class word lists" && sets.leftOut ? h("p", { class: "fine" }, T(sets.leftOut === 1 ? T("{0} saved word is left out, because it has no meaning in {1}.") : T("{0} saved words are left out, because they have no meaning in {1}."), sets.leftOut, LANG_NAMES[settings.target])) : null,
     set.group !== "Class word lists" ? h("p", { class: "fine" }, T("Writing a word correctly in Type also counts for its flashcard.")) : null));
 }
 async function renderPractice(listName, bookId = "", kind = "") {
   const all = await db.getAll("words");
   const pool = all.filter((w) => (!listName || w.list === listName) && (!bookId || w.bookId === bookId) && (!kind || isSentence(w) === (kind === "sentences")));
   const back = bookId ? "#/texts" : "#/words";
-  const cards = queue(pool);
+  const cards = queue(pool), shown = new Map((await meaningsIn(cards.filter((w) => !isSentence(w)), settings.target, classList)).filter(Boolean).map((w) => [w.id, w]));
   const total = cards.length;
   let done = 0, again = 0;
   const wrap = h("div", { class: "wrap practice" });
@@ -1767,11 +1770,12 @@ async function renderPractice(listName, bookId = "", kind = "") {
     const w = cards[0];
     if (!w) { finish(); return; }
     wrap.textContent = "";
+    const m = shown.get(w.id) || w; // the meaning in the language that is on now
     const answer = h("div", { class: "fc-back", hidden: true },
-      h("p", { class: "fc-tr", lang: w.target }, w.tr),
-      w.lemma ? h("p", { class: "fine" }, T("Base form: "), h("b", { lang: w.lang }, w.lemma)) : null,
+      h("p", { class: "fc-tr", lang: m.target }, m.tr),
+      m.lemma ? h("p", { class: "fine" }, T("Base form: "), h("b", { lang: w.lang }, m.lemma)) : null,
       w.uncertain ? h("p", { class: "unsure" }, T("Saved as a best guess")) : null,
-      w.sentenceTr && w.sentenceTr !== w.tr ? h("p", { class: "fine", lang: w.target }, w.sentenceTr) : null);
+      w.sentenceTr && w.sentenceTr !== w.tr && w.target === m.target ? h("p", { class: "fine", lang: w.target }, w.sentenceTr) : null);
     const show = h("button", { class: "btn primary big", onclick: () => reveal() }, T("Show answer"));
     const grade = async (g) => {
       w.srs = schedule(w.srs, g);

@@ -6,7 +6,7 @@ import { lower } from "./dictkey.js";
 const ART = { m: "der", f: "die", n: "das" };
 /** The first meaning, short enough for a tile. */
 export function brief(s) {
-  const first = String(s || "").replace(/\([^)]*\)/g, " ").split(/[;,]/).map((x) => x.replace(/\s+/g, " ").trim()).find(Boolean) || String(s || "").trim();
+  const first = String(s || "").replace(/\([^)]*\)|\[[^\]]*\]/g, " ").split(/[;,]/).map((x) => x.replace(/\s+/g, " ").trim()).find(Boolean) || String(s || "").trim();
   return first.length > 46 ? first.slice(0, 45).replace(/\s+\S*$/, "") + "…" : first;
 }
 /** A saved entry that is a sentence, not a word or a short phrase ("auf jeden Fall"). */
@@ -34,11 +34,21 @@ export function shuffle(a, rnd = Math.random) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
+const senses = (c) => new Set(String(c.full || c.back || "").split(/[;,+]/).map((s) => lower(s.replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim(), c.target)).filter(Boolean));
+/** Do two words share a meaning? Then both answers would be right ("sagen" and "sprechen": söylemek). */
+export const alike = (a, b) => { const x = senses(a); return [...senses(b)].some((s) => x.has(s)); };
+/** Up to n cards that can be told apart by their meaning. */
+export function distinct(cards, n) {
+  const out = [];
+  for (const c of cards) if (out.length < n && !out.some((o) => alike(o, c))) out.push(c);
+  return out;
+}
 /** Four answers for a card. The wrong ones come from the same language and, if possible, the same kind of word. */
 export function choices(card, cards, side, rnd = Math.random) {
   const other = shuffle(cards.filter((c) => c !== card && c.lang === card.lang && c.target === card.target && c[side] !== card[side]), rnd);
-  const same = other.filter((c) => c.pos === card.pos), rest = other.filter((c) => c.pos !== card.pos);
-  return shuffle([card, ...[...same, ...rest].slice(0, 3)], rnd);
+  const order = [...other.filter((c) => c.pos === card.pos), ...other.filter((c) => c.pos !== card.pos)];
+  const clear = distinct([card, ...order], 4);
+  return shuffle([...clear, ...order.filter((c) => !clear.includes(c)).slice(0, 4 - clear.length)], rnd);
 }
 const bare = (s, lang) => lower(s, lang).replace(/[.,!?;:"“”„()]/g, "").replace(/\s+/g, " ").trim();
 const noArticle = (s) => s.replace(/^(der|die|das|to|the|a|an) (?=\S)/, "");

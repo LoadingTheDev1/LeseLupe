@@ -37,20 +37,20 @@ async function one({ word: typed, sentence, at }, lang, target) {
   if (fix?.kind === "slang") return { typed, fixed, word: fix.word, lemma: fix.word, pos: "slang", tr: target === "tr" ? fix.slang.tr : fix.slang.en, def: fix.slang.en, unsure: false, sentence: line };
   const word = fix?.sure ? fix.word : typed, key = word.toLowerCase();
   if (word !== typed) { sentence = sentence.slice(0, at) + word + sentence.slice(at + typed.length); if (isStopword(key, lang) || MORE[lang].has(key)) return null; }
-  let lemma = word, pos = "", def = "", unsure = false, article = "";
+  let lemma = word, pos = "", def = "", unsure = false, article = "", known = null;
   if (lang !== "en") {
     const f = await lookup(word, lang, sentence, at);
     if (!f) return null;
     const first = f.entries[0];
     if (f.entries.every((e) => e.pos === "name")) return null;
     if (f.kind !== "separable" && f.kind !== "compound" && SMALL.test(first.pos)) return null;
-    lemma = f.lemma; unsure = f.uncertain; pos = f.kind === "compound" ? "noun" : first.pos;
+    lemma = f.lemma; known = f.tr; unsure = f.uncertain; pos = f.kind === "compound" ? "noun" : first.pos;
     def = f.kind === "compound" ? f.parts.map((p) => `${p.lemma}: ${p.entries[0].defs[0]}`).join("; ") : first.defs[0] || "";
     if (lang === "de" && first.pos === "noun") article = ARTICLE[first.gender] || "";
   }
   let tr = "";
   if (lang === "en") { const t = await englishTurkish(word); lemma = t.base; tr = t.list.slice(0, 3).join(", "); }
-  else if (target === "tr" && lang === "de") tr = (await toTurkish(lemma, "de")).slice(0, 3).join(", ");
+  else if (target === "tr" && lang === "de") tr = (known || await toTurkish(lemma, "de")).slice(0, 3).join(", ");
   if (!tr && !def) return null;
   return { typed, fixed, word, lemma: (article ? article + " " : "") + lemma, pos, tr: tr || def, inEnglish: !tr && target === "tr", def, unsure, sentence: line };
 }

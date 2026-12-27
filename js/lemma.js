@@ -1,6 +1,7 @@
 // Finds the dictionary entry behind a word in a text: inflected forms, German separable verbs and
 // compounds, old spelling, Turkish suffixes. `load(dict, shard)` returns one parsed dictionary file.
 import { EN_TR, DE_TR } from "./everyday.js";
+import { small } from "./small.js";
 import { SHARDS, shardOf, lower } from "./dictkey.js";
 
 let load = null;
@@ -245,6 +246,7 @@ async function person(word) {
 
 /**
  * Look up a word. Returns null or { lemma, entries, kind, uncertain, others, parts }.
+ * German little words also bring `tr`, their Turkish meanings.
  * kind: exact | form | separable | old | compound | suffix
  */
 export async function lookup(word, lang, sentence = "", at = null) {
@@ -265,6 +267,8 @@ export async function lookup(word, lang, sentence = "", at = null) {
   if (sep) return { lemma: sep.lemma, entries: sep.entries, kind: "separable", uncertain: true, others: [], parts: sep.parts };
 
   const start = at ?? sentence.indexOf(word), first = !sentence || start <= 0 || /[.!?…:„“"»«(–—]\s*$/.test(sentence.slice(0, start));
+  const little = small(word, sentence, start, first || /\n\s*$/.test(sentence.slice(0, start)));
+  if (little) return little;
   const direct = async (w) => {
     const x = await exact(w, "de");
     if (!x) return null;

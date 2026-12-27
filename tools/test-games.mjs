@@ -16,4 +16,16 @@ for (const id of ["emilia-galotti", "richter-und-sein-henker", "kindred"]) for (
 assert.equal(usable([fromSaved({ word: "x", tr: "", lang: "de", target: "tr" }), fromSaved({ word: "ok", tr: "ok", lang: "en", target: "tr" })]).length, 0);
 assert.equal(clock(12340), "12.3 s"); assert.equal(clock(75000), "1:15 min");
 for (const [word, pos, want] of [["Haus", "noun", 0], ["auf jeden Fall", "selection", 0], ["Ich?", "sentence", 1], ["Guten Morgen, Conti.", "selection", 1], ["etc.", "", 0], ["der Prinz von Guastalla", "selection", 0], ["Sie ist gestern in die Stadt", "selection", 1], ["„Wer bist du?“", "selection", 1], [undefined, undefined, 0]]) assert.equal(isSentence({ word, pos }), !!want, word);
+// Saved in different languages, played in one
+const { meaningIn } = await import("../js/meaning.js"), { setLoader } = await import("../js/lemma.js"), { alike } = await import("../js/gamelogic.js");
+setLoader(async (d, i) => JSON.parse(await readFile(new URL(`../data/dict/${d}/${i}.json`, import.meta.url))));
+const sv = (word, tr, target, x = {}) => ({ word, lemma: "", pos: "noun", tr, def: "", sentence: "", lang: "de", target, bookId: "b", ...x });
+for (const [w, target, want] of [
+  [sv("einen", "to unite", "tr", { pos: "verb", def: "to unite", sentence: "Er hat einen Hund." }), "tr", "bir"], [sv("Häuser", "house", "en"), "tr", /^ev/], [sv("Häuser", "ev", "tr"), "en", /house/],
+  [sv("Haus", "ev", "tr"), "tr", "ev"], [sv("Haus", "house", "tr", { def: "house; home" }), "tr", /^ev/], [sv("running", "to run", "en", { lang: "en" }), "tr", "koşmak"], [sv("Xyzabc", "thing", "en"), "tr", null],
+  [sv("Prinz", "prens", "tr", { bookId: "class-x" }), "en", "prince"]]) {
+  const r = await meaningIn(w, target, async () => ({ words: [{ w: "Prinz", tr: "prens", en: "prince" }] }));
+  assert.ok(want === null ? r === null : want.test ? want.test(r?.tr) && r.target === target : r?.tr === want && r.target === target, `${w.word} ${target}: ${r?.tr}`);
+}
+assert.ok(alike({ full: "söylemek, demek" }, { full: "demek" })); assert.ok(!alike({ full: "ev" }, { full: "evlilik" })); assert.equal(brief("[with dative] in, inside"), "in");
 console.log("games: all passed");
